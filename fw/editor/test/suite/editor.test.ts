@@ -9,6 +9,7 @@ import type { BuildSteps } from "../../src/block_ui";
 import { buildProject } from "../../src/block_ui";
 import type { GraphEditor, GraphSession } from "../../src/graph_editor";
 import { NEW_ONE } from "../../src/graph_editor";
+import type { GraphOperation } from "../../src/graph_operations";
 import { projectRoot } from "../../src/graph_run";
 import { installPackage, manifestBlock } from "./package";
 
@@ -396,6 +397,46 @@ suite("graph editor", () => {
       () => count(session, "#parse-error"),
       (n) => n === 0,
     );
+  });
+
+  test("a graph of a project not built yet can be changed: fw is the window's", async () => {
+    fs.rmSync(setupScript);
+    const api = await editorApi();
+    const { rosSetupScript } = api;
+    const { PATH } = process.env;
+    const ros = path.join(root, "ros", "setup.bash");
+    try {
+      const { uri, session } = await open(CYCLE);
+      const added = (name: string) =>
+        (session as unknown as { edit(ops: GraphOperation[]): Promise<boolean> }).edit([{ op: "add_box", name }]);
+      const before = await textOf(uri);
+      await until(
+        "the page",
+        () => count(session, NODES),
+        (n) => n === 2,
+      );
+      api.rosSetupScript = () => null;
+      process.env.PATH = "/usr/bin:/bin";
+      assert.equal(await added("none"), false, "no fw anywhere");
+      assert.equal(await textOf(uri), before);
+      await until(
+        "why, on the canvas",
+        () => session.probe({ action: "text", selector: "#edit-error" }),
+        (t) => typeof t === "string" && t.includes("build the project first"),
+      );
+      process.env.PATH = `${process.env.FW_BIN_DIR}:/usr/bin:/bin`;
+      assert.ok(await added("windows"), "the window's own");
+      process.env.PATH = "/usr/bin:/bin";
+      writeSetup(ros);
+      api.rosSetupScript = () => ros;
+      assert.ok(await added("of_ros"), "the window's ROS");
+      const text = await textOf(uri);
+      assert.ok(text.includes("  windows:") && text.includes("  of_ros:"), text);
+    } finally {
+      process.env.PATH = PATH;
+      api.rosSetupScript = rosSetupScript;
+      writeSetup();
+    }
   });
 
   test("a project not built yet says so, and recovers when the setup script appears", async () => {
@@ -907,6 +948,47 @@ suite("graph editor", () => {
     session.pickBox = async () => undefined;
     await session.addFromPalette({ group: "x", section: "algorithm", key: "algorithm", name: "fw/Not" }, null, 0, 0);
     assert.ok(!(await textOf(uri)).includes("not_5"), "cancelled: nothing added");
+  });
+
+  test("edits asked for at once, and typing while fw makes them: all of it is in the file", async () => {
+    const not = (name: string) => `      ${name}: { algorithm: fw/Not }\n`;
+    const head = "version: 1\nros_distro: humble\nboxes:\n  main:\n    blocks:\n";
+    const { uri, session } = await open(
+      `${head}${["a", "b", "c", "d"].map(not).join("")}groups:\n  loop: { period: 2ms, blocks: [a, c, d] }\n`,
+    );
+    await paletteReady(session);
+    const edit = (op: GraphOperation) =>
+      (session as unknown as { edit(ops: GraphOperation[]): Promise<boolean> }).edit([op]);
+    const item = { group: "x", section: "algorithm", key: "algorithm", name: "fw/Not" } as const;
+    const asked: Promise<unknown>[] = [
+      ...[0, 1, 2].map(() => session.addFromPalette(item, "main", 0, 0)),
+      edit({ op: "rename", from: "a", to: "first" }),
+      edit({ op: "connect", from: "first.out", to: "c.in" }),
+      session.groupMembers(["c"], null), // out of the group: its list is written whole
+      session.groupMembers(["d"], null),
+      edit({ op: "remove", nodes: ["b"] }),
+    ];
+    for (let i = 0; i < 20; i++) {
+      // A key pressed is never refused, a test's edit that meets the canvas's is
+      for (let done = false; !done;) {
+        const typed = new vscode.WorkspaceEdit();
+        typed.insert(uri, new vscode.Position(0, 0), `# typed ${i}\n`);
+        done = await vscode.workspace.applyEdit(typed);
+      }
+      await new Promise((later) => setTimeout(later, i));
+    }
+    await Promise.all(asked);
+    assert.equal(
+      await textOf(uri),
+      [...Array(20).keys()].reduce((below, i) => `# typed ${i}\n${below}`, "") +
+        `${head}${["first", "c", "d", "not_1", "not_2", "not_3"].map(not).join("")}` +
+        "groups:\n  loop: { period: 2ms, blocks: [first] }\nedges:\n  - first.out -> c.in\n",
+    );
+    const places = Object.keys((session as unknown as { layout: object }).layout);
+    assert.ok(
+      ["not_1", "not_2", "not_3"].every((n) => places.includes(n)),
+      `${places}`,
+    );
   });
 
   test("a ROS boundary block is bound as it is dropped: a topic for each port, a service and its timeout", async () => {
@@ -4098,8 +4180,8 @@ edges:
     const built: string[][] = [];
     let buildFails = false;
     const blocks = [manifestBlock("my_filter", "algorithm")];
-    session.build = async (workspace, pkg) => {
-      built.push([workspace, pkg]);
+    session.build = async (project, workspace) => {
+      built.push([project, workspace]);
       if (buildFails) return { kind: "ended", code: 2, signal: null, stdout: "", stderr: "Failed   <<< fresh_pkg" };
       installPackage(extraPrefix, "fresh_pkg", blocks);
       return { kind: "ended", code: 0, signal: null, stdout: "Summary: 1 package finished\n", stderr: "" };
@@ -4155,7 +4237,7 @@ edges:
         assert.match(text, /INPUTS\(\("x", std::int32_t, trigger\)\),\s+OUTPUTS\(\("y", double\)\)/);
         assert.doesNotMatch(text, /TODO_/);
         await editedTo(uri, (t) => /my_filter_1: \{ algorithm: my_filter \}/.test(t));
-        assert.deepEqual(built, [[root, "fresh_pkg"]]);
+        assert.deepEqual(built, [[root, root]]);
         assert.match(offered[0]!, /my_filter is written\. Build fresh_pkg now\?/);
         await until(
           "placed in graph",
@@ -4275,8 +4357,8 @@ edges:
       buildFails = false;
       assert.equal(await session.buildNow(), true);
       assert.deepEqual(
-        built.slice(2).map((b) => b[1]),
-        ["fresh_pkg", "fresh_pkg"],
+        built.slice(2).map((b) => b[0]),
+        [root, root],
       );
       assert.equal(await count(session, "#edit-error"), 0, "a build that worked takes the failure away");
       assert.equal(offered.length, asked);
@@ -4328,8 +4410,8 @@ edges:
         firstEnv: async () => ({ ROS_DISTRO: "humble" }),
         output: { appendLine() {}, append() {}, show() {} } as never,
         confirmBuild: async () => undefined,
-        build: async (workspace, pkg, env) => {
-          ran.push([workspace, pkg, env.ROS_DISTRO]);
+        build: async (project, workspace, env) => {
+          ran.push([project, workspace, env.ROS_DISTRO]);
           return { kind: "ended", code: 0, signal: null, stdout: "", stderr: "" };
         },
         tell() {},
@@ -4337,7 +4419,7 @@ edges:
         fail: (e) => void fails.push(e),
       };
       assert.equal(await buildProject(steps), true);
-      assert.deepEqual(ran, [[path.join(root, "never"), "fresh_pkg", "humble"]]);
+      assert.deepEqual(ran, [[root, path.join(root, "never"), "humble"]]);
       steps.firstEnv = async () => "the project was never built, and this window has no ROS_DISTRO";
       assert.equal(await buildProject(steps), false);
       assert.match(

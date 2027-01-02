@@ -45,8 +45,3 @@ export function graphSha(text: string, subFiles: SubFile[]): string {
   for (const f of subFiles) all += "\n" + f.file + "\n" + f.sha256;
   return crypto.createHash("sha256").update(all).digest("hex");
 }
-
-// Only a fw launch gets the signal: a box can outlive the one that started it, and the number can be someone else's by now
-export function isFwLaunch(command: string): boolean {
-  return /(^|[/\s])fw launch(\s|$)/.test(command);
-}

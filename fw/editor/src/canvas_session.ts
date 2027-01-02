@@ -8,12 +8,11 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CanvasToPage, Positions, Probe, Target } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
-import { BUILD_TIMEOUT_MS, pickTypeRow } from "./block_ui";
-import type { FwRun } from "./fw_process";
-import { runFw } from "./fw_process";
+import type { BuildSteps } from "./block_ui";
+import { pickTypeRow, runBuild } from "./block_ui";
+import type { Change, Operation } from "./edit_command";
+import { minimalChange, runEdit } from "./edit_command";
 import type { GraphEditor } from "./graph_editor";
-import type { EditResult } from "./graph_edits";
-import { minimalChange } from "./graph_edits";
 import type { Exposed, Placed, Routes } from "./layout";
 import { carriedRoutes, layoutPath, LayoutWriter, readLayoutFile, writeLayoutText } from "./layout";
 import type { Manifest } from "./manifest";
@@ -27,7 +26,8 @@ function besideOf(
   return groups.find((g) => g !== undefined && g !== own) ?? vscode.ViewColumn.Beside;
 }
 
-export abstract class CanvasSession<ToPage> {
+// Op: the operations of fw the canvas edits the file with
+export abstract class CanvasSession<ToPage, Op extends Operation> {
   readonly cspViolations: string[] = [];
   readonly pageErrors: string[] = []; // what the pages could not draw, or threw (fw/shared/page_guard.tsx)
   protected panels = new Set<vscode.WebviewPanel>();
@@ -53,14 +53,7 @@ export abstract class CanvasSession<ToPage> {
   pickType = (title: string, types: TypeRow[], now?: string | null) => pickTypeRow(title, types, now);
   confirmBuild = async (message: string, actions: string[]) =>
     vscode.window.showInformationMessage(message, ...actions);
-  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], {
-      cwd: workspace,
-      env,
-      signal,
-      program: "colcon",
-      timeoutMs: BUILD_TIMEOUT_MS,
-    });
+  build: BuildSteps["build"] = runBuild;
   // The layout file: where the nodes are, the lines of the last automatic layout, and (a graph's) the ports each
   // group's folded node shows. layoutText is what the file holds as far as we know, to tell our writes
   // from someone else's.
@@ -193,29 +186,46 @@ export abstract class CanvasSession<ToPage> {
   // The canvas asks; the document is what changes, and everything else follows from that as with any other edit.
   // One at a time: each reads the text the one before it made. Two sent close together (quick deletes, a drag then a
   // rename) both read the text before either landed, and the second was put at offsets the first had moved.
+  // change: operations of `fw <editCommand> edit`, or what chooses them, or makes the new text itself, when its turn
+  // comes: whatever depends on what the file has (a name that is free, a list written whole) is chosen there
   private editing: Promise<unknown> = Promise.resolve();
-  protected edit(change: (text: string) => EditResult): Promise<boolean> {
+  protected edit(change: Change<Op>): Promise<boolean> {
     const run = this.editing.then(() => this.editNow(change));
     this.editing = run.catch(() => undefined);
     return run;
   }
+  // The edits asked for so far are in the document
+  protected edited(): Promise<unknown> {
+    return this.editing;
+  }
+  // Which of fw's commands changes this file
+  protected abstract readonly editCommand: "graph" | "tree";
 
-  private async editNow(change: (text: string) => EditResult): Promise<boolean> {
-    if (this.viewOnly !== null) {
-      // an installed package's file: shown, not changed
-      this.post({ type: "editResult", error: this.viewOnly });
+  // fw runs beside the editor, so the text may change while it works, or while the change is on its way into the
+  // document (VS Code refuses it then): what was made is of the text it was given, and is only put in place of that one
+  private async editNow(change: Change<Op>): Promise<boolean> {
+    const fails = (error: string) => {
+      this.post({ type: "editResult", error });
       return false;
+    };
+    if (this.viewOnly !== null) return fails(this.viewOnly); // an installed package's file: shown, not changed
+    for (const until = Date.now() + 5000; Date.now() < until;) {
+      const before = this.doc.getText();
+      const asked = typeof change === "function" ? change(before) : change;
+      const result = Array.isArray(asked)
+        ? await runEdit(this.editCommand, this.doc.uri.fsPath, before, asked, await this.editor.editEnv(this.doc.uri))
+        : asked;
+      if (this.doc.getText() !== before) continue;
+      if ("error" in result) return fails(result.error);
+      this.post({ type: "editResult", error: null });
+      const replace = minimalChange(before, result.text);
+      if (!replace || (await this.put(replace))) return true;
+      if (this.doc.getText() === before) return fails("VS Code did not make this change to the file");
     }
-    const before = this.doc.getText();
-    const changed = change(this.viewText());
-    const result = "error" in changed ? changed : this.toFile(changed.text);
-    if ("error" in result) {
-      this.post({ type: "editResult", error: result.error });
-      return false;
-    }
-    this.post({ type: "editResult", error: null });
-    const replace = minimalChange(before, result.text);
-    if (!replace) return true;
+    return fails("the file kept changing while the canvas was to change it: do it again");
+  }
+
+  private put(replace: { start: number; end: number; text: string }): Thenable<boolean> {
     this.fixPositions();
     this.keepLayout();
     const edit = new vscode.WorkspaceEdit();
@@ -227,13 +237,10 @@ export abstract class CanvasSession<ToPage> {
     return vscode.workspace.applyEdit(edit);
   }
 
-  // The text the canvas reads and edits, and what an edit of it makes of the file: the file's own, unless the canvas
-  // shows it as something else (a sub-graph's, as a graph: subgraph_view.ts)
+  // The text the canvas reads: the file's own, unless the canvas shows it as something else (a sub-graph's, as a graph:
+  // subgraph_view.ts)
   protected viewText(): string {
     return this.doc.getText();
-  }
-  protected toFile(text: string): EditResult {
-    return { text };
   }
 
   // ---- The layout file ----
@@ -250,6 +257,11 @@ export abstract class CanvasSession<ToPage> {
     this.layout[id] = { x, y };
     if (this.other) this.other.nodes[id] = { x, y }; // new under both targets
     this.keepLayout();
+  }
+
+  protected unplace(id: string) {
+    delete this.layout[id];
+    delete this.other?.nodes[id];
   }
 
   protected moved(nodes: { id: string; x: number; y: number }[]) {

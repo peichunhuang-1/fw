@@ -4,7 +4,6 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
 import type { SubgraphInfo } from "../shared/subgraph_info";
-import { emptyGraphText } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { readManifest } from "../src/manifest";
 import { HEAD, parse } from "./support";
@@ -12,7 +11,7 @@ import { HEAD, parse } from "./support";
 const names = (ports: { name: string }[]) => ports.map((p) => p.name);
 
 test("an empty graph has the required project and box structure", () => {
-  const graph = parse(emptyGraphText("jazzy"));
+  const graph = parse("version: 1\nros_distro: jazzy\nboxes:\n  main:\n    blocks: {}\nedges: []\n");
   assert.deepEqual(graph.boxes, ["main"]);
   assert.deepEqual(graph.blocks, []);
   assert.deepEqual(graph.edges, []);

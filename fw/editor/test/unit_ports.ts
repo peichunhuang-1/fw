@@ -7,11 +7,10 @@ import test from "node:test";
 import type { TreeInfo } from "../shared/tree_info";
 import { replaceCandidates, scaffoldSpec, wiredPorts } from "../src/block_ports";
 import { graphsFolders, readBtReport, reportLines } from "../src/bt_report";
-import { addBlock, replaceBlock } from "../src/graph_edits";
 import { parseGraph, treePortsOf } from "../src/graph_model";
 import { readManifest, rosNeeds } from "../src/manifest";
 import { listTreeFiles, treeBlockName, treePaletteItems } from "../src/tree_files";
-import { HEAD, MANIFEST, ok, parse } from "./support";
+import { HEAD, MANIFEST, parse } from "./support";
 
 test("the manifest gives the palette: blocks by the key they are written with, and the resource types in use", () => {
   const m = readManifest(MANIFEST);
@@ -391,7 +390,7 @@ test("the palette's tree files: every one under graphs/, a SubTree's too, and th
   }
 });
 
-test("Replace: tree files are candidates by their interface, and a tree can be replaced", () => {
+test("Replace: tree files are candidates by their interface", () => {
   const manifest = REPLACE_MANIFEST as Exclude<typeof REPLACE_MANIFEST, string>;
   const trees = [
     { path: "trees/nav.tree.yaml", info: treeInfo("trees/nav.tree.yaml"), failure: null },
@@ -424,16 +423,6 @@ test("Replace: tree files are candidates by their interface, and a tree can be r
   assert.equal(t["trees/nav.tree.yaml"], undefined, "not itself");
   assert.match(t["trees/gray.tree.yaml"]!, /'cmd' is x\/Gray on it, and carries x\/Image here/);
   assert.equal(t.cam_replay, "it has no output 'cmd'", "a tree can become a block, and is compared the same way");
-  assert.equal(
-    ok(replaceBlock(TREE_GRAPH, "nav", "algorithm", "planner")).includes("nav: { algorithm: planner }"),
-    true,
-  );
-  assert.equal(
-    ok(replaceBlock(HEAD + "      c: { driver: cam_live }\n", "c", "tree", "trees/cam.tree.yaml")).includes(
-      "c: { tree: trees/cam.tree.yaml }",
-    ),
-    true,
-  );
 });
 
 test("fw bt --json: what it says, the files in the way, and the lines for the Output channel", () => {
@@ -510,36 +499,4 @@ test("a ROS boundary block's needs: a topic for each port its type gives none, o
     topics: [],
     service: null,
   });
-
-  const HEAD = "boxes:\n  main:\n    blocks:\n";
-  const added = (bind: Parameters<typeof addBlock>[6]) =>
-    (addBlock("", null, "n", "ros", "scan_in", false, bind) as { text: string }).text;
-  assert.equal(
-    added({
-      topics: [
-        ["scan", "/scan"],
-        ["imu", "/imu,raw"],
-      ],
-      service: null,
-    }),
-    HEAD + '      n: { ros: scan_in, topics: { scan: /scan, imu: "/imu,raw" } }\n',
-  );
-  assert.equal(
-    added({ topics: [], service: { name: "/nav/reset", timeout: "2s" } }),
-    HEAD + "      n: { ros: scan_in, service: { name: /nav/reset, timeout: 2s } }\n",
-  );
-  assert.equal(
-    added({ topics: [], service: { name: "/nav/go", timeout: null } }),
-    HEAD + "      n: { ros: scan_in, service: { name: /nav/go } }\n",
-  );
-  assert.equal(added({ topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
-  assert.equal(
-    added({ files: ["bags://a.mcap"], topics: [["scan", "/scan"]], service: null }),
-    HEAD + "      n: { ros: scan_in, file: bags://a.mcap, topics: { scan: /scan } }\n",
-  );
-  assert.equal(
-    added({ files: ["bags://a.mcap", "bags://b, c.mcap"], topics: [], service: null }),
-    HEAD + '      n: { ros: scan_in, file: [bags://a.mcap, "bags://b, c.mcap"] }\n',
-  );
-  assert.equal(added({ files: [], topics: [], service: null }), HEAD + "      n: { ros: scan_in }\n");
 });

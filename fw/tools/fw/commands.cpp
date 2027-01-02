@@ -41,6 +41,10 @@ const std::vector<Command>& commands() {
          "fw launch <graph> [--profile dev|prod] [--target real|sim] [--instance <name>]\n"
          "          [--runtime-dir <dir>] [-o <file>] [--no-run] [--for-install]\n",
          "-o writes the launch file there, --no-run only writes it; --for-install writes the one a .deb has.\n"},
+        {"build", kCore, "", "Build this project's package with colcon", build,
+         "fw build [--root <project>] [--workspace <dir>]\n",
+         "Runs colcon build --packages-select <package> in the workspace: the nearest folder above the project that\n"
+         "has install/setup.bash, else the project itself. Source install/setup.bash afterwards, as after colcon.\n"},
         {"manifest", kCore, "[...]", "Build or inspect merged fw package manifests", manifest,
          "fw manifest [--all] [--json]\n"
          "fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--version <ver>]\n"
@@ -105,6 +109,44 @@ const std::vector<Command>& commands() {
         {"help", kDocs, "[<command>]", "Show this list, or a command's options", help,
          "fw help [<command>]   (or --help / -h on any command; fw --version)\n", ""},
 
+        {"graph", kCore, "new|edit|extract|operations", "Change a graph file, as the editor's canvas does", graph,
+         "fw graph new <graph> [--ros-distro <distro>]\n"
+         "fw graph edit <graph> <operation> [<name>=<value>]...\n"
+         "fw graph edit <graph> --ops <file | ->\n"
+         "fw graph edit <graph> --json\n"
+         "fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]\n"
+         "fw graph operations [--json]\n",
+         "edit changes only the lines the operation is about; comments stay. fw graph operations lists the operations\n"
+         "and what each takes. An empty value (policy=) takes the setting out. --ops: a JSON list, all of it or nothing.\n"
+         "extract moves blocks into graphs/subgraphs/<name>.subgraph.yaml. --json, for editors: the text and what to do\n"
+         "come on stdin, the new text goes to stdout, and no file is read or written.\n"},
+        {"tree", kCore, "new|edit|operations", "Change a behavior tree's file, as the tree editor does", tree,
+         "fw tree new <tree>\n"
+         "fw tree edit <tree> <operation> [<name>=<value>]...\n"
+         "fw tree edit <tree> --ops <file | ->\n"
+         "fw tree edit <tree> --json\n"
+         "fw tree operations [--json]\n",
+         "As fw graph edit, for a *.tree.yaml. A node is named by its name in the tree, or by where it is: . the root,\n"
+         "0.2 the third child of its first. fw tree operations lists the operations and what each takes.\n"},
+
+        {"ps", kRuntime, "[--json]", "List the graphs that run on this machine, and their boxes", ps,
+         "fw ps [--json]\n", ""},
+        {"stop", kRuntime, "[<graph>]", "Stop a running graph, as Ctrl-C at its fw launch does", stop,
+         "fw stop [<graph>] [--timeout <s>] [--no-wait]\n",
+         "Returns once every box has stopped, or fails after --timeout (60 s). Without a graph: the only one running.\n"},
+        {"stats", kRuntime, "[<graph>]", "Rates, counts and losses of a running graph's ports and topics", stats,
+         "fw stats [<graph>] [--box <box>] [--json]\n",
+         "Two samples a second apart. --json: both, as the boxes send them.\n"},
+        {"tap", kRuntime, "[<graph>] [...]", "List or switch the taps of a running graph", tap,
+         "fw tap [<graph>]\n"
+         "fw tap [<graph>] --output <block.port> | --trace <tree> | --key <tree>/<key> | --resource <name>\n"
+         "       [--record on|off] [--publish on|off] [--period <n>ms|s]\n",
+         "The first lists what can be tapped. A switch that is not named stays; the graph file is not changed.\n"
+         "--period: how often a resource is sampled.\n"},
+        {"crashes", kRuntime, "[<graph>]", "The latest crashes of boxes, or --clear them", crashes,
+         "fw crashes [<graph>] [--json]\n"
+         "fw crashes <graph> --clear\n",
+         ""},
         {"params", kRuntime, "set|diff|commit|discard", "Inspect and commit runtime parameter changes", params,
          "fw params set [--runtime-dir <dir>] [--root <project>] [<instance>:]config://<file>#/<key> <value>\n"
          "fw params diff|commit|discard [--runtime-dir <dir>] [--group <g>] [--root <project>]\n"

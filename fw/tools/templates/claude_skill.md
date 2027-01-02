@@ -45,6 +45,12 @@ pages the task needs. If `fw` is not on PATH, run `source install/setup.bash` (o
   a new file needs no CMake change. Put a file's handler functions in an anonymous namespace.
 - After changing C++: `colcon build && source install/setup.bash`. After changing a graph: `fw check <graph>`, then
   `fw launch <graph>`. A parameter file (`config/*.yaml`) applies when saved.
+- A graph file can be changed by hand or with `fw graph edit <graph> <operation> <name>=<value>...`
+  (`fw graph operations` lists them: add_block, connect, rename, remove, set_queue, ...), which changes only the lines
+  it is about, in every place that names a block. Several at once: `--ops -` with a JSON list on stdin.
+  `fw tree new` and `fw tree edit` do the same for `*.tree.yaml` (`fw tree operations`: add_node, connect, add_key, ...).
+- What runs: `fw ps`, `fw stats <graph> --json` (rates, losses), `fw tap <graph> --output <block.port> --publish on`
+  then `ros2 topic echo /fw/tap/<box>/<block>/<port>`, `fw crashes`, and `fw stop <graph>`, which waits until it stopped.
 - Test a block without a graph: a GoogleTest in `tests/` that includes the block's `.cpp` and gives it the fake
   contexts of `fw/testing.hpp`, added with `fw_add_test(<name> tests/<name>.cpp)` after `fw_add_blocks()`; run it with
   `colcon test && colcon test-result --verbose` (see `en/guides/testing.md`). Never use `fw/testing.hpp` in a block.

@@ -389,6 +389,20 @@ int data(int argc, char** argv);
 // params.cpp
 int params(int argc, char** argv);
 
+// graph.cpp
+int graph(int argc, char** argv);
+
+// tree.cpp
+int tree(int argc, char** argv);
+
+// running.cpp
+int ps(int argc, char** argv);
+int stop(int argc, char** argv);
+int stats(int argc, char** argv);
+int tap(int argc, char** argv);
+int crashes(int argc, char** argv);
+int build(int argc, char** argv);
+
 // packages.cpp
 int packages(int argc, char** argv);
 

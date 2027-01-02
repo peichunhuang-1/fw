@@ -1,0 +1,5149 @@
+# What fw graph edit and extract make of a graph file, for check_fw_graph.py. about: what the cases are for; text: the
+# file (subgraph: a *.subgraph.yaml); each case is its operations, or an extraction, and the lines that change, as a diff
+# without context, or the error. Written by check_fw_graph.py --update: read what it changes.
+- about: adding touches one line, under what is there
+  text: |
+    version: 1 # keep
+    ros_distro: humble
+    boxes:
+      main:
+        workers: 2
+        blocks:
+          cam:   { driver: x }   # aligned
+          gate:  { algorithm: fw/Gate,
+                   init: { when: true } }
+        # the end of the box
+    edges:
+      - cam.a -> gate.in   # one
+      - gate.out -> [n.a, n.b, cam.q]
+      - from: cam.x
+        to:
+          - n.c
+          - gate.d
+        qos: { depth: 1 }
+      - { from: cam.y, to: [n.z, gate.y] }
+    # after edges
+    taps:
+      - { output: gate.out, record: true }
+      - { output: cam.a, record: true }
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: algorithm
+      type: fw/Not
+    changes: "--- \n+++ \n@@ -9,0 +10 @@\n+      n: { algorithm: fw/Not }"
+  - ops:
+    - op: add_block
+      box: main
+      name: n
+      kind: driver
+      type: x
+    changes: "--- \n+++ \n@@ -9,0 +10 @@\n+      n: { driver: x }"
+  - ops:
+    - op: connect
+      from: n.out
+      to: gate.when
+    changes: "--- \n+++ \n@@ -19,0 +20 @@\n+  - n.out -> gate.when"
+  - ops:
+    - op: add_resource
+      box: main
+      name: r
+      type: a/B
+    changes: "--- \n+++ \n@@ -9,0 +10,2 @@\n+    resources:\n+      r: { type: a/B }"
+  - ops:
+    - op: connect
+      from: cam.a
+      to: gate.in
+    changes: ''
+  - ops:
+    - op: connect
+      from: gate.out
+      to: n.b
+    changes: ''
+- about: adding to what is empty, missing or on one line
+  text: ''
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: driver
+      type: x
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { driver: x }"
+- about: adding to what is empty, missing or on one line
+  text: 'version: 1'
+  cases:
+  - ops:
+    - op: connect
+      from: a.b
+      to: c.d
+    changes: "--- \n+++ \n@@ -1,0 +2,3 @@\n+edges:\n+  - a.b -> c.d\n+"
+- about: adding to what is empty, missing or on one line
+  text: |
+    edges: []
+  cases:
+  - ops:
+    - op: connect
+      from: a.b
+      to: c.d
+    changes: "--- \n+++ \n@@ -1 +1,2 @@\n-edges: []\n+edges:\n+  - a.b -> c.d"
+- about: adding to what is empty, missing or on one line
+  text: |
+    edges: # none
+    x: 1
+  cases:
+  - ops:
+    - op: connect
+      from: a.b
+      to: c.d
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+  - a.b -> c.d"
+- about: adding to what is empty, missing or on one line
+  text: |
+    edges:
+    - a.b -> c.d
+  cases:
+  - ops:
+    - op: connect
+      from: e.f
+      to: g.h
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+- e.f -> g.h"
+- about: adding to what is empty, missing or on one line
+  text: |
+    edges: [a.b -> c.d]
+  cases:
+  - ops:
+    - op: connect
+      from: e.f
+      to: g.h
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-edges: [a.b -> c.d]\n+edges: [a.b -> c.d, e.f -> g.h]"
+  - ops:
+    - op: connect
+      from: config://x,y
+      to: g.h
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-edges: [a.b -> c.d]\n+edges: [a.b -> c.d, \"config://x,y -> g.h\"]"
+- about: adding to what is empty, missing or on one line
+  text: |
+    boxes: { m: { blocks: { a: { driver: x } } } }
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: driver
+      type: y
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-boxes: { m: { blocks: { a: { driver: x } } } }\n+boxes: { m: { blocks: { a: { driver: x }, n: { driver: y } } } }"
+- about: adding to what is empty, missing or on one line
+  text: |
+    boxes: { m: { workers: 1 } }
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: driver
+      type: y
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-boxes: { m: { workers: 1 } }\n+boxes: { m: { workers: 1, blocks: { n: { driver: y } } } }"
+- about: adding to what is empty, missing or on one line
+  text: |
+    boxes:
+      m:
+        blocks: {}  # none
+  cases:
+  - ops:
+    - op: add_block
+      box: m
+      name: n
+      kind: driver
+      type: y
+    changes: "--- \n+++ \n@@ -3 +3,2 @@\n-    blocks: {}  # none\n+    blocks:\n+      n: { driver: y }  # none"
+- about: adding to what is empty, missing or on one line
+  text: "edges:\r\n  - a.b -> c.d\r\n"
+  cases:
+  - ops:
+    - op: connect
+      from: e.f
+      to: g.h
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+  - e.f -> g.h\r"
+- about: what cannot be added says why
+  text: |
+    version: 1 # keep
+    ros_distro: humble
+    boxes:
+      main:
+        workers: 2
+        blocks:
+          cam:   { driver: x }   # aligned
+          gate:  { algorithm: fw/Gate,
+                   init: { when: true } }
+        # the end of the box
+    edges:
+      - cam.a -> gate.in   # one
+      - gate.out -> [n.a, n.b, cam.q]
+      - from: cam.x
+        to:
+          - n.c
+          - gate.d
+        qos: { depth: 1 }
+      - { from: cam.y, to: [n.z, gate.y] }
+    # after edges
+    taps:
+      - { output: gate.out, record: true }
+      - { output: cam.a, record: true }
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: cam
+      kind: driver
+      type: x
+    error: '''cam'' is already in this graph'
+  - ops:
+    - op: add_block
+      box: nope
+      name: n
+      kind: driver
+      type: x
+    error: there is no box 'nope' in this file
+- about: what cannot be added says why
+  text: |
+    a: [
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: driver
+      type: x
+    error: 'this text is not valid YAML yet: line 2: did not find expected node content'
+- about: what cannot be added says why
+  text: |
+    just text
+  cases:
+  - ops:
+    - op: connect
+      from: a.b
+      to: c.d
+    error: the top of a graph file is a map
+- about: what cannot be added says why
+  text: |
+    edges: 3
+  cases:
+  - ops:
+    - op: connect
+      from: a.b
+      to: c.d
+    error: '''edges'' is not the kind of value that can be added to'
+- about: removing a block takes its edges and taps, and nothing else
+  text: |
+    version: 1 # keep
+    ros_distro: humble
+    boxes:
+      main:
+        workers: 2
+        blocks:
+          cam:   { driver: x }   # aligned
+          gate:  { algorithm: fw/Gate,
+                   init: { when: true } }
+        # the end of the box
+    edges:
+      - cam.a -> gate.in   # one
+      - gate.out -> [n.a, n.b, cam.q]
+      - from: cam.x
+        to:
+          - n.c
+          - gate.d
+        qos: { depth: 1 }
+      - { from: cam.y, to: [n.z, gate.y] }
+    # after edges
+    taps:
+      - { output: gate.out, record: true }
+      - { output: cam.a, record: true }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - gate
+    changes: "--- \n+++ \n@@ -8,2 +7,0 @@\n-      gate:  { algorithm: fw/Gate,\n-               init: { when: true } }\n@@ -12,2 +9,0 @@\n-  - cam.a -> gate.in   # one\n-  - gate.out -> [n.a, n.b, cam.q]\n@@ -17 +12,0 @@\n-      - gate.d\n@@ -19 +14 @@\n-  - { from: cam.y, to: [n.z, gate.y] }\n+  - { from: cam.y, to: [n.z] }\n@@ -22 +16,0 @@\n-  - { output: gate.out, record: true }"
+- about: removing an edge written with others leaves the others
+  text: |
+    version: 1 # keep
+    ros_distro: humble
+    boxes:
+      main:
+        workers: 2
+        blocks:
+          cam:   { driver: x }   # aligned
+          gate:  { algorithm: fw/Gate,
+                   init: { when: true } }
+        # the end of the box
+    edges:
+      - cam.a -> gate.in   # one
+      - gate.out -> [n.a, n.b, cam.q]
+      - from: cam.x
+        to:
+          - n.c
+          - gate.d
+        qos: { depth: 1 }
+      - { from: cam.y, to: [n.z, gate.y] }
+    # after edges
+    taps:
+      - { output: gate.out, record: true }
+      - { output: cam.a, record: true }
+  cases:
+  - ops:
+    - op: remove
+      edges:
+      - from: gate.out
+        to: n.b
+      - from: cam.x
+        to: n.c
+      - from: cam.y
+        to: n.z
+    changes: "--- \n+++ \n@@ -13 +13 @@\n-  - gate.out -> [n.a, n.b, cam.q]\n+  - gate.out -> [n.a, cam.q]\n@@ -16 +15,0 @@\n-      - n.c\n@@ -19 +18 @@\n-  - { from: cam.y, to: [n.z, gate.y] }\n+  - { from: cam.y, to: [gate.y] }"
+- about: removing an edge written with others leaves the others
+  text: |
+    edges:
+      - a.b -> c.d
+      - e.f -> g.h # x
+  cases:
+  - ops:
+    - op: remove
+      edges:
+      - from: e.f
+        to: g.h
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-  - e.f -> g.h # x"
+- about: removing an edge written with others leaves the others
+  text: |
+    edges:
+      - from: a.b
+        to: [c.d]
+        qos: { depth: 1 }
+    x: 1
+  cases:
+  - ops:
+    - op: remove
+      edges:
+      - from: a.b
+        to: c.d
+    changes: "--- \n+++ \n@@ -1,4 +1 @@\n-edges:\n-  - from: a.b\n-    to: [c.d]\n-    qos: { depth: 1 }\n+edges: []"
+- about: removing an edge written with others leaves the others
+  text: |
+    edges: [a.b -> c.d, e.f -> g.h]
+  cases:
+  - ops:
+    - op: remove
+      edges:
+      - from: a.b
+        to: c.d
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-edges: [a.b -> c.d, e.f -> g.h]\n+edges: [e.f -> g.h]"
+- about: a block's trace and key taps go with it
+  text: |
+    boxes:
+      m:
+        blocks:
+          a: { block: t }
+          b: { block: t }
+    taps:
+      - { trace: a, record: true }
+      - { key: a/goal }
+      - { trace: b }
+      - { key: b/goal }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    changes: "--- \n+++ \n@@ -4 +3,0 @@\n-      a: { block: t }\n@@ -7,2 +5,0 @@\n-  - { trace: a, record: true }\n-  - { key: a/goal }"
+- about: what is left empty is still the right kind for fw check
+  text: |
+    boxes:
+      m:
+        blocks:
+          a: { driver: x }
+    edges:
+      - a.b -> c.d
+    taps:
+      - { output: a.b }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    changes: "--- \n+++ \n@@ -3,6 +3,3 @@\n-    blocks:\n-      a: { driver: x }\n-edges:\n-  - a.b -> c.d\n-taps:\n-  - { output: a.b }\n+    blocks: {}\n+edges: []\n+taps: []"
+- about: what is left empty is still the right kind for fw check
+  text: |
+    boxes: { m: { blocks: { a: { driver: x }, b: { driver: x } } } }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-boxes: { m: { blocks: { a: { driver: x }, b: { driver: x } } } }\n+boxes: { m: { blocks: { b: { driver: x } } } }"
+- about: removing a URI or a resource
+  text: |
+    boxes:
+      m:
+        resources:
+          r: { type: a/B }
+        blocks: {}
+    resources:
+      q: { type: a/B }
+    edges:
+      - config://a.yaml#/x -> b.p
+      - r -> b.q
+      - r.version -> b.v
+      - q -> b.w
+    taps:
+      - { resource: r, period: 1s }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - config://a.yaml#/x
+    changes: "--- \n+++ \n@@ -9 +8,0 @@\n-  - config://a.yaml#/x -> b.p"
+  - ops:
+    - op: remove
+      nodes:
+      - r
+    changes: "--- \n+++ \n@@ -3,2 +3 @@\n-    resources:\n-      r: { type: a/B }\n+    resources: {}\n@@ -10,2 +8,0 @@\n-  - r -> b.q\n-  - r.version -> b.v\n@@ -13,2 +10 @@\n-taps:\n-  - { resource: r, period: 1s }\n+taps: []"
+  - ops:
+    - op: remove
+      nodes:
+      - q
+    changes: "--- \n+++ \n@@ -6,2 +6 @@\n-resources:\n-  q: { type: a/B }\n+resources: {}\n@@ -12 +10,0 @@\n-  - q -> b.w"
+- about: renaming finds the name as a whole, wherever it is an endpoint
+  text: |
+    boxes:
+      m:
+        blocks:
+          a: { driver: x } # c
+          a_2: { driver: x }
+          b: { driver: x }
+    edges:
+      - a.o -> [b.a, a_2.a]
+      - config://a.yaml#/a.x -> a.p
+      - { from: b.a, to: [a.q, x.a] }
+      - from: a.r
+        to: b.a
+    taps:
+      - { output: a.o }
+  cases:
+  - ops:
+    - op: rename
+      from: a
+      to: z
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { driver: x } # c\n+      z: { driver: x } # c\n@@ -8,4 +8,4 @@\n-  - a.o -> [b.a, a_2.a]\n-  - config://a.yaml#/a.x -> a.p\n-  - { from: b.a, to: [a.q, x.a] }\n-  - from: a.r\n+  - z.o -> [b.a, a_2.a]\n+  - config://a.yaml#/a.x -> z.p\n+  - { from: b.a, to: [z.q, x.a] }\n+  - from: z.r\n@@ -14 +14 @@\n-  - { output: a.o }\n+  - { output: z.o }"
+  - ops:
+    - op: rename
+      from: a
+      to: a
+    changes: ''
+  - ops:
+    - op: rename
+      from: a
+      to: b
+    error: '''b'' is already in this graph'
+  - ops:
+    - op: rename
+      from: a
+      to: 1b
+    error: '''1b'' cannot be a name: letters, digits and _, not starting with a digit'
+  - ops:
+    - op: rename
+      from: a
+      to: b c
+    error: '''b c'' cannot be a name: letters, digits and _, not starting with a digit'
+  - ops:
+    - op: rename
+      from: nope
+      to: c
+    error: there is no 'nope' in this file
+- about: renaming finds the name as a whole, wherever it is an endpoint
+  text: |
+    resources:
+      r: { type: a/B }
+    edges:
+      - r -> b.q
+      - r.version -> b.r
+    taps:
+      - { resource: r, period: 1s }
+  cases:
+  - ops:
+    - op: rename
+      from: r
+      to: s
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-  r: { type: a/B }\n+  s: { type: a/B }\n@@ -4,2 +4,2 @@\n-  - r -> b.q\n-  - r.version -> b.r\n+  - s -> b.q\n+  - s.version -> b.r\n@@ -7 +7 @@\n-  - { resource: r, period: 1s }\n+  - { resource: s, period: 1s }"
+- about: renaming finds the name as a whole, wherever it is an endpoint
+  text: |
+    boxes:
+      m:
+        blocks:
+          bt: { tree: t.xml }
+          bt2: { tree: u.xml }
+    taps:
+      - { trace: bt, record: true }
+      - { key: bt/goal, publish: true }
+      - { key: "bt/x" }
+      - { trace: bt2 }
+      - { key: bt2/goal }
+  cases:
+  - ops:
+    - op: rename
+      from: bt
+      to: mission
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      bt: { tree: t.xml }\n+      mission: { tree: t.xml }\n@@ -7,3 +7,3 @@\n-  - { trace: bt, record: true }\n-  - { key: bt/goal, publish: true }\n-  - { key: \"bt/x\" }\n+  - { trace: mission, record: true }\n+  - { key: mission/goal, publish: true }\n+  - { key: \"mission/x\" }"
+- about: a new box has its own lines, and says what it cannot be
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: add_box
+      name: plan
+    changes: "--- \n+++ \n@@ -15,0 +16,2 @@\n+  plan:\n+    blocks: {}"
+  - ops:
+    - op: add_box
+      name: act
+    error: there is a box 'act' already
+  - ops:
+    - op: add_box
+      name: 2x
+    error: '''2x'' cannot be a box''s name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: add_box
+      name: _x
+    error: '''_x'' cannot be a box''s name: letters, digits and _, starting with a letter'
+- about: a new box has its own lines, and says what it cannot be
+  text: |
+    version: 1
+  cases:
+  - ops:
+    - op: add_box
+      name: main
+    changes: "--- \n+++ \n@@ -1,0 +2,3 @@\n+boxes:\n+  main:\n+    blocks: {}"
+- about: a new box has its own lines, and says what it cannot be
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+      plan:
+        blocks: {}
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: add_block
+      box: plan
+      name: p
+      kind: algorithm
+      type: fw/Not
+    changes: "--- \n+++ \n@@ -17 +17,2 @@\n-    blocks: {}\n+    blocks:\n+      p: { algorithm: fw/Not }"
+- about: a block from the palette may come with a new box, which must be new
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: add_block
+      box: plan
+      name: p
+      kind: algorithm
+      type: fw/Not
+      new_box: true
+    changes: "--- \n+++ \n@@ -15,0 +16,3 @@\n+  plan:\n+    blocks:\n+      p: { algorithm: fw/Not }"
+  - ops:
+    - op: add_block
+      box: act
+      name: p
+      kind: algorithm
+      type: fw/Not
+      new_box: true
+    error: there is a box 'act' already
+  - ops:
+    - op: add_resource
+      box: plan
+      name: r
+      type: x/Y
+      new_box: true
+    changes: "--- \n+++ \n@@ -15,0 +16,3 @@\n+  plan:\n+    resources:\n+      r: { type: x/Y }"
+- about: renaming a box changes its key only
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: rename_box
+      from: act
+      to: drive
+    changes: "--- \n+++ \n@@ -13 +13 @@\n-  act:\n+  drive:"
+  - ops:
+    - op: rename_box
+      from: act
+      to: sense
+    error: there is a box 'sense' already
+  - ops:
+    - op: rename_box
+      from: nope
+      to: x
+    error: there is no box 'nope' in this file
+  - ops:
+    - op: rename_box
+      from: act
+      to: act
+    changes: ''
+- about: removing a box takes what is in it, with their edges and taps
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: remove
+      boxes:
+      - sense
+    changes: "--- \n+++ \n@@ -3,10 +2,0 @@\n-  sense:   # the sensors\n-    workers: 2\n-    blocks:\n-      cam:   { driver: stereo }   # left and right\n-      gate:\n-        algorithm: fw/Gate\n-        # stays with it\n-        init: { when: true }\n-    resources:\n-      map: { type: sample/Counts }\n@@ -16,6 +6,2 @@\n-edges:\n-  - cam.left -> gate.in\n-  - gate.out -> motor.x\n-  - map -> gate.counts\n-taps:\n-  - { output: gate.out, publish: true }\n+edges: []\n+taps: []"
+- about: removing a box takes what is in it, with their edges and taps
+  text: |
+    version: 1
+    boxes:
+      act:
+        blocks:
+          motor: { driver: motor }
+    edges: []
+    taps: []
+  cases:
+  - ops:
+    - op: remove
+      boxes:
+      - act
+    changes: "--- \n+++ \n@@ -2,4 +2 @@\n-boxes:\n-  act:\n-    blocks:\n-      motor: { driver: motor }\n+boxes: {}"
+- about: a move takes the entry's lines along, comments included, and nothing else changes
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - cam
+      box: act
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-      cam:   { driver: stereo }   # left and right\n@@ -15,0 +15 @@\n+      cam:   { driver: stereo }   # left and right"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - gate
+      box: act
+    changes: "--- \n+++ \n@@ -7,4 +6,0 @@\n-      gate:\n-        algorithm: fw/Gate\n-        # stays with it\n-        init: { when: true }\n@@ -15,0 +12,4 @@\n+      gate:\n+        algorithm: fw/Gate\n+        # stays with it\n+        init: { when: true }"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - map
+      box: act
+    changes: "--- \n+++ \n@@ -11,2 +11 @@\n-    resources:\n-      map: { type: sample/Counts }\n+    resources: {}\n@@ -15,0 +15,2 @@\n+    resources:\n+      map: { type: sample/Counts }"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - motor
+      box: sense
+    changes: "--- \n+++ \n@@ -10,0 +11 @@\n+      motor: { driver: motor }\n@@ -14,2 +15 @@\n-    blocks:\n-      motor: { driver: motor }\n+    blocks: {}"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - cam
+      box: sense
+    changes: ''
+  - ops:
+    - op: move_to_box
+      nodes:
+      - cam
+      box: nope
+    error: there is no box 'nope' in this file
+  - ops:
+    - op: move_to_box
+      nodes:
+      - nope
+      box: act
+    error: there is no 'nope' in this file
+  - ops:
+    - op: move_to_box
+      nodes:
+      - cam
+      - gate
+      - map
+      box: act
+    changes: "--- \n+++ \n@@ -4,0 +5,3 @@\n+    blocks: {}\n+    resources: {}\n+  act:\n@@ -5,0 +9 @@\n+      motor: { driver: motor }\n@@ -13,3 +16,0 @@\n-  act:\n-    blocks:\n-      motor: { driver: motor }"
+- about: a move takes the entry's lines along, comments included, and nothing else changes
+  text: |
+    version: 1
+    boxes:
+      sense:   # the sensors
+        workers: 2
+        blocks:
+          cam:   { driver: stereo }   # left and right
+        resources:
+          map: { type: sample/Counts }
+      act:
+        blocks:
+          motor: { driver: motor }
+          gate:
+            algorithm: fw/Gate
+            # stays with it
+            init: { when: true }
+    edges:
+      - cam.left -> gate.in
+      - gate.out -> motor.x
+      - map -> gate.counts
+    taps:
+      - { output: gate.out, publish: true }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - gate
+      box: sense
+    changes: "--- \n+++ \n@@ -6,0 +7,4 @@\n+      gate:\n+        algorithm: fw/Gate\n+        # stays with it\n+        init: { when: true }\n@@ -12,4 +15,0 @@\n-      gate:\n-        algorithm: fw/Gate\n-        # stays with it\n-        init: { when: true }"
+- about: a move between boxes written on one line
+  text: |
+    version: 1
+    boxes: { a: { blocks: { x: { driver: d }, y: { driver: e } } }, b: { blocks: { z: { driver: f } } } }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      box: b
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-boxes: { a: { blocks: { x: { driver: d }, y: { driver: e } } }, b: { blocks: { z: { driver: f } } } }\n+boxes: { a: { blocks: { y: { driver: e } } }, b: { blocks: { z: { driver: f }, x: { driver: d } } } }"
+- about: a move between boxes written on one line
+  text: |
+    boxes:
+      a:
+        blocks:
+          x:
+            driver: d
+      b:
+        blocks: { z: { driver: f } }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      box: b
+    changes: "--- \n+++ \n@@ -3,3 +3 @@\n-    blocks:\n-      x:\n-        driver: d\n+    blocks: {}\n@@ -7 +5 @@\n-    blocks: { z: { driver: f } }\n+    blocks: { z: { driver: f }, x: { driver: d } }"
+- about: a move between boxes written on one line
+  text: |
+    boxes:
+      a:
+        blocks: { x: { driver: d }, y: { driver: e } }
+      b:
+        blocks:
+          z: { driver: f }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      box: b
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-    blocks: { x: { driver: d }, y: { driver: e } }\n+    blocks: { y: { driver: e } }\n@@ -6,0 +7 @@\n+      x: { driver: d }"
+- about: a move between boxes written on one line
+  text: |
+    boxes:
+      a:
+        blocks:
+          x: { driver: d }
+          y: { driver: e }
+      b:
+        blocks:
+          z: { driver: f }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - y
+      box: b
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-      y: { driver: e }\n@@ -8,0 +8 @@\n+      y: { driver: e }"
+- about: a move between boxes written on one line
+  text: |
+    boxes:
+      a:
+        blocks:
+          x: { driver: d }
+      b:
+        blocks:
+          z: { driver: f }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - z
+      box: a
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+      z: { driver: f }\n@@ -6,2 +7 @@\n-    blocks:\n-      z: { driver: f }\n+    blocks: {}"
+- about: replacing changes the kind and the type, and nothing else on the line
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          a: { driver: cam_live, threads: 2 }  # the camera
+          b:
+            algorithm: sink   # by hand
+            init: { x: 1 }
+    edges:
+      - a.image -> b.image
+  cases:
+  - ops:
+    - op: replace_block
+      block: a
+      kind: ros
+      type: cam_replay
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      a: { driver: cam_live, threads: 2 }  # the camera\n+      a: { ros: cam_replay, threads: 2 }  # the camera"
+  - ops:
+    - op: replace_block
+      block: b
+      kind: driver
+      type: cam_replay
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-        algorithm: sink   # by hand\n+        driver: cam_replay   # by hand"
+  - ops:
+    - op: replace_block
+      block: ghost
+      kind: driver
+      type: x
+    error: there is no block 'ghost' in this file
+- about: replacing changes the kind and the type, and nothing else on the line
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          a: {}
+  cases:
+  - ops:
+    - op: replace_block
+      block: a
+      kind: driver
+      type: x
+    error: '''a'' does not say what kind of block it is'
+- about: replacing changes the kind and the type, and nothing else on the line
+  text: 'a: ['
+  cases:
+  - ops:
+    - op: replace_block
+      block: a
+      kind: driver
+      type: x
+    error: 'this text is not valid YAML yet: line 2: did not find expected node content'
+- about: a dropped tree is written with its file, quoted only where YAML needs it
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+  cases:
+  - ops:
+    - op: add_block
+      box: main
+      name: nav
+      kind: tree
+      type: trees/nav.tree.yaml
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+      nav: { tree: trees/nav.tree.yaml }"
+  - ops:
+    - op: add_block
+      box: main
+      name: odd
+      kind: tree
+      type: a, b.tree.yaml
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+      odd: { tree: \"a, b.tree.yaml\" }"
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+          graph:
+            type: ekf_nav/PoseGraph
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2 }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: graph
+      key: store
+      value: data://graph/graph.txt
+    changes: "--- \n+++ \n@@ -10,0 +11 @@\n+        store: \"data://graph/graph.txt\""
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 100000 }
+          graph:
+            type: ekf_nav/PoseGraph
+            store: "data://graph/graph.txt"
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2 }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: grid
+      key: max_retained_tiles
+      value: '500'
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 100000 }\n+      grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 500 }"
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 500 }
+          graph:
+            type: ekf_nav/PoseGraph
+            store: "data://graph/graph.txt"
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2 }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: grid
+      key: policy
+      value: null
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      grid: { type: ekf_nav/Grid, policy: versioned, max_retained_tiles: 500 }\n+      grid: { type: ekf_nav/Grid, max_retained_tiles: 500 }"
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid, max_retained_tiles: 500 }
+          graph:
+            type: ekf_nav/PoseGraph
+            store: "data://graph/graph.txt"
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2 }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: grid
+      key: max_retained_tiles
+      value: null
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      grid: { type: ekf_nav/Grid, max_retained_tiles: 500 }\n+      grid: { type: ekf_nav/Grid }"
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid }
+          graph:
+            type: ekf_nav/PoseGraph
+            store: "data://graph/graph.txt"
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2 }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: grid
+      key: create_if_missing
+      value: 'true'
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      grid: { type: ekf_nav/Grid }\n+      grid: { type: ekf_nav/Grid, create_if_missing: true }"
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid, create_if_missing: true }
+          graph:
+            type: ekf_nav/PoseGraph
+            store: "data://graph/graph.txt"
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2 }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: db
+      key: backup_on_open
+      value: 'true'
+    changes: "--- \n+++ \n@@ -13 +13 @@\n-  db: { plugin: \"data://db/run.txt\", keep: 2 }\n+  db: { plugin: \"data://db/run.txt\", keep: 2, backup_on_open: true }"
+- about: 'the details'' ROS names and a resource''s options: read from the file, an option set, changed and taken out'
+  text: |
+    version: 1
+    boxes:
+      io:
+        blocks:
+          ros: { ros: nav_ros_out, topics: { pose: /nav/pose } }
+          reset: { ros: nav_reset_in, service: { name: /nav/reset } }
+        resources:
+          grid: { type: ekf_nav/Grid, create_if_missing: true }
+          graph:
+            type: ekf_nav/PoseGraph
+            store: "data://graph/graph.txt"
+    resources:
+      db: { plugin: "data://db/run.txt", keep: 2, backup_on_open: true }
+  cases:
+  - ops:
+    - op: set_resource
+      resource: grid
+      key: keep
+      value: null
+    changes: ''
+  - ops:
+    - op: set_resource
+      resource: nope
+      key: keep
+      value: '1'
+    error: there is no resource 'nope' in this file
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: /scan } }  # kept
+  cases:
+  - ops:
+    - op: set_ros
+      block: n
+      map: topics
+      key: imu
+      value: /imu,raw
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      n: { ros: scan_in, topics: { scan: /scan } }  # kept\n+      n: { ros: scan_in, topics: { scan: /scan, imu: \"/imu,raw\" } }  # kept"
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: /scan, imu: "/imu,raw" } }  # kept
+  cases:
+  - ops:
+    - op: set_ros
+      block: n
+      map: topics
+      key: scan
+      value: /front/scan
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      n: { ros: scan_in, topics: { scan: /scan, imu: \"/imu,raw\" } }  # kept\n+      n: { ros: scan_in, topics: { scan: /front/scan, imu: \"/imu,raw\" } }  # kept"
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: /front/scan, imu: "/imu,raw" } }  # kept
+  cases:
+  - ops:
+    - op: set_ros
+      block: n
+      map: service
+      key: name
+      value: /reset
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      n: { ros: scan_in, topics: { scan: /front/scan, imu: \"/imu,raw\" } }  # kept\n+      n: { ros: scan_in, topics: { scan: /front/scan, imu: \"/imu,raw\" }, service: { name: /reset } }  # kept"
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          n:
+            ros: scan_in
+          m: { ros: x }
+  cases:
+  - ops:
+    - op: set_ros
+      block: n
+      map: topics
+      key: scan
+      value: /scan
+    changes: "--- \n+++ \n@@ -6,0 +7,2 @@\n+        topics:\n+          scan: /scan"
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          n:
+            ros: scan_in
+            topics:
+              scan: /scan
+          m: { ros: x }
+  cases:
+  - ops:
+    - op: set_ros
+      block: n
+      map: topics
+      key: imu
+      value: /imu
+    changes: "--- \n+++ \n@@ -8,0 +9 @@\n+          imu: /imu"
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          n:
+            ros: scan_in
+            topics:
+              scan: /scan
+              imu: /imu
+          m: { ros: x }
+  cases:
+  - ops:
+    - op: set_ros
+      block: nothing
+      map: topics
+      key: a
+      value: /a
+    error: there is no block 'nothing' in a box of this file
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }
+  cases:
+  - ops:
+    - op: set_ros
+      block: goal
+      map: topics
+      key: goal
+      value: /nav/goal
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      goal: { ros: goal_in, topics: { goal: { topic: /goal_pose, stamp: header_or_receive } } }\n+      goal: { ros: goal_in, topics: { goal: { topic: /nav/goal, stamp: header_or_receive } } }"
+- about: a ROS block's bindings are read, added to and changed in place, in either way of writing it
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          goal:
+            ros: goal_in
+            topics:
+              goal:
+                stamp: receive
+  cases:
+  - ops:
+    - op: set_ros
+      block: goal
+      map: topics
+      key: goal
+      value: /g
+    changes: "--- \n+++ \n@@ -9,0 +10 @@\n+            topic: /g"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: /scan, go: /go } }  # kept
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      stamp: receive
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: scan_in, topics: { scan: /scan, go: /go } }  # kept\n+      n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive }, go: /go } }  # kept"
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      reliability: null
+    changes: ''
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      depth: 0
+    error: a topic's depth is a whole number, 1 or more
+  - ops:
+    - op: set_topic_options
+      block: x
+      port: scan
+      depth: 2
+    error: there is no block 'x' in a box of this file
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive }, go: /go } }  # kept
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      reliability: best_effort
+      depth: 5
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive }, go: /go } }  # kept\n+      n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive, qos: { reliability: best_effort, depth: 5 } }, go: /go } }  # kept"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive, qos: { reliability: best_effort, depth: 5 } }, go: /go } }  # kept
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      stamp: header_or_receive
+      depth: null
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: receive, qos: { reliability: best_effort, depth: 5 } }, go: /go } }  # kept\n+      n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: header_or_receive, qos: { reliability: best_effort } }, go: /go } }  # kept"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: header_or_receive, qos: { reliability: best_effort } }, go: /go } }  # kept
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      stamp: null
+      reliability: null
+      depth: null
+      durability: null
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: scan_in, topics: { scan: { topic: /scan, stamp: header_or_receive, qos: { reliability: best_effort } }, go: /go } }  # kept\n+      n: { ros: scan_in, topics: { scan: { topic: /scan }, go: /go } }  # kept"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n:
+            ros: scan_in
+            topics:
+              scan:
+                topic: /scan   # the front one
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      durability: transient_local
+      depth: 1
+    changes: "--- \n+++ \n@@ -10,0 +11,3 @@\n+            qos:\n+              depth: 1\n+              durability: transient_local"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n:
+            ros: scan_in
+            topics:
+              scan:
+                topic: /scan   # the front one
+                qos:
+                  depth: 1
+                  durability: transient_local
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: scan
+      durability: null
+      depth: null
+    changes: "--- \n+++ \n@@ -11,3 +10,0 @@\n-            qos:\n-              depth: 1\n-              durability: transient_local"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: tf_out }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: base
+      static: true
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: tf_out }\n+      n: { ros: tf_out, topics: { base: { static: true } } }"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: tf_out, topics: { base: { static: true } } }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: base
+      static: null
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: tf_out, topics: { base: { static: true } } }\n+      n: { ros: tf_out }"
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: arm
+      static: true
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: tf_out, topics: { base: { static: true } } }\n+      n: { ros: tf_out, topics: { base: { static: true }, arm: { static: true } } }"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: tf_out, topics: { base: { static: true }, arm: { static: true } } }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_topic_options
+      block: n
+      port: base
+      static: null
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: tf_out, topics: { base: { static: true }, arm: { static: true } } }\n+      n: { ros: tf_out, topics: { arm: { static: true } } }"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: reset_in, service: { name: /reset } }
+  cases:
+  - ops:
+    - op: set_service_option
+      block: n
+      key: timeout
+      value: 2s
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: reset_in, service: { name: /reset } }\n+      n: { ros: reset_in, service: { name: /reset, timeout: 2s } }"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: reset_in, service: { name: /reset, timeout: 2s } }
+  cases:
+  - ops:
+    - op: set_service_option
+      block: n
+      key: max_inflight
+      value: '4'
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: reset_in, service: { name: /reset, timeout: 2s } }\n+      n: { ros: reset_in, service: { name: /reset, timeout: 2s, max_inflight: 4 } }"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: reset_in, service: { name: /reset, timeout: 2s, max_inflight: 4 } }
+  cases:
+  - ops:
+    - op: set_service_option
+      block: n
+      key: timeout
+      value: 500ms
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: reset_in, service: { name: /reset, timeout: 2s, max_inflight: 4 } }\n+      n: { ros: reset_in, service: { name: /reset, timeout: 500ms, max_inflight: 4 } }"
+- about: a ROS topic's options are set and taken out in place, and what says nothing more goes with the last one
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          n: { ros: reset_in, service: { name: /reset, timeout: 500ms, max_inflight: 4 } }
+  cases:
+  - ops:
+    - op: set_service_option
+      block: n
+      key: max_inflight
+      value: null
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      n: { ros: reset_in, service: { name: /reset, timeout: 500ms, max_inflight: 4 } }\n+      n: { ros: reset_in, service: { name: /reset, timeout: 500ms } }"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag: { driver: sense_bag }  # kept
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://a.mcap
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      bag: { driver: sense_bag }  # kept\n+      bag: { driver: sense_bag, file: bags://a.mcap }  # kept"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag: { driver: sense_bag, file: bags://a.mcap }  # kept
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://a.mcap
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      bag: { driver: sense_bag, file: bags://a.mcap }  # kept\n+      bag: { driver: sense_bag, file: [bags://a.mcap, bags://b.mcap] }  # kept"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag: { driver: sense_bag, file: [bags://a.mcap, bags://b.mcap] }  # kept
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      bag: { driver: sense_bag, file: [bags://a.mcap, bags://b.mcap] }  # kept\n+      bag: { driver: sense_bag, file: bags://b.mcap }  # kept"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+            file: bags://a.mcap
+            topics: { imu: /imu }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-        file: bags://a.mcap\n+        file: bags://b.mcap"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+            file:
+              - bags://a.mcap
+              - bags://c.mcap
+            topics: { imu: /imu }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -7,3 +7 @@\n-        file:\n-          - bags://a.mcap\n-          - bags://c.mcap\n+        file: bags://b.mcap"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+            file: []
+            topics: { imu: /imu }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-        file: []\n+        file: bags://b.mcap"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+            file:
+            topics: { imu: /imu }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-        file:\n+        file: bags://b.mcap"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+            file: ~
+            topics: { imu: /imu }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-        file: ~\n+        file: bags://b.mcap"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+            file: bags://a.mcap   # the first drive
+            topics: { imu: /imu }
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-        file: bags://a.mcap   # the first drive\n+        file: bags://b.mcap   # the first drive"
+- about: 'what an mcap driver plays is read and changed in place: one recording or several, however it is written'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          bag:
+            driver: sense_bag
+          m: { algorithm: X }
+  cases:
+  - ops:
+    - op: set_files
+      block: bag
+      files:
+      - bags://a.mcap
+      - bags://b.mcap
+    changes: "--- \n+++ \n@@ -6,0 +7 @@\n+        file: [bags://a.mcap, bags://b.mcap]"
+  - ops:
+    - op: set_files
+      block: nothing
+      files:
+      - bags://a.mcap
+    error: there is no block 'nothing' in a box of this file
+- about: the sim time an mcap driver needs goes near the top once, and a false one is turned round
+  text: |
+    version: 1
+    ros_distro: humble  # here
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': true
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+use_sim_time: true"
+- about: the sim time an mcap driver needs goes near the top once, and a false one is turned round
+  text: |
+    version: 1
+    ros_distro: humble  # here
+    use_sim_time: true
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': true
+    changes: ''
+- about: the sim time an mcap driver needs goes near the top once, and a false one is turned round
+  text: |
+    version: 1
+    ros_distro: humble  # here
+    use_sim_time: false
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': true
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-use_sim_time: false\n+use_sim_time: true"
+- about: the sim time an mcap driver needs goes near the top once, and a false one is turned round
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': true
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+use_sim_time: true"
+- about: the sim time an mcap driver needs goes near the top once, and a false one is turned round
+  text: |
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': true
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+use_sim_time: true"
+- about: the sim time an mcap driver needs goes near the top once, and a false one is turned round
+  text: |
+    use_sim_time: [true]
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': true
+    error: 'use_sim_time: is not true or false: change it in the text'
+- about: 'use_sim_time turned off is taken out: off is the default'
+  text: |
+    version: 1
+    ros_distro: humble  # here
+    use_sim_time: true
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': false
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-use_sim_time: true"
+- about: 'use_sim_time turned off is taken out: off is the default'
+  text: |
+    version: 1
+    ros_distro: humble  # here
+    use_sim_time: false
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': false
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-use_sim_time: false"
+- about: 'use_sim_time turned off is taken out: off is the default'
+  text: |
+    version: 1
+    ros_distro: humble  # here
+    boxes:
+      main:
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_sim_time
+      'on': false
+    changes: ''
+- about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { algorithm: Imu }  # kept
+  cases:
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: stop_box
+      backoff: null
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      imu: { algorithm: Imu }  # kept\n+      imu: { algorithm: Imu, on_error: stop_box }  # kept"
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: restart
+      backoff: null
+    error: 'on_error: restart needs restart_backoff (how long to wait before each restart)'
+  - ops:
+    - op: set_on_error
+      block: nothing
+      value: stop_box
+      backoff: null
+    error: there is no block 'nothing' in a box of this file
+- about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { algorithm: Imu, on_error: stop_box }  # kept
+  cases:
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: restart
+      backoff: 2s
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      imu: { algorithm: Imu, on_error: stop_box }  # kept\n+      imu: { algorithm: Imu, on_error: restart, restart_backoff: 2s }  # kept"
+- about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { algorithm: Imu, on_error: restart, restart_backoff: 2s }  # kept
+  cases:
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: restart
+      backoff: 500ms
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      imu: { algorithm: Imu, on_error: restart, restart_backoff: 2s }  # kept\n+      imu: { algorithm: Imu, on_error: restart, restart_backoff: 500ms }  # kept"
+- about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { algorithm: Imu, on_error: restart, restart_backoff: 500ms }  # kept
+  cases:
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: report
+      backoff: null
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      imu: { algorithm: Imu, on_error: restart, restart_backoff: 500ms }  # kept\n+      imu: { algorithm: Imu }  # kept"
+- about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu:
+            driver: imu
+            on_error: restart
+            restart_backoff: 2s
+            max_restarts: 3
+          m: { algorithm: x }
+  cases:
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: restart
+      backoff: 1s
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-        restart_backoff: 2s\n+        restart_backoff: 1s"
+- about: 'on_error is set from the panel: report is taken out, and the restart keys go with anything but restart'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu:
+            driver: imu
+            on_error: restart
+            restart_backoff: 1s
+            max_restarts: 3
+          m: { algorithm: x }
+  cases:
+  - ops:
+    - op: set_on_error
+      block: imu
+      value: stop_box
+      backoff: null
+    changes: "--- \n+++ \n@@ -7,3 +7 @@\n-        on_error: restart\n-        restart_backoff: 1s\n-        max_restarts: 3\n+        on_error: stop_box"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+    edges: []
+  cases:
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: imu.imu
+      switch: record
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -8,0 +9 @@\n+    tap_record: true\n@@ -9,0 +11,2 @@\n+taps:\n+  - { output: imu.imu, record: true }"
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: nothing.x
+      switch: record
+      'on': true
+      period: null
+    error: there is no 'nothing' in this file
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: imu.imu, record: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: imu.imu
+      switch: publish
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -12 +12 @@\n-  - { output: imu.imu, record: true }\n+  - { output: imu.imu, record: true, publish: true }"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: imu.imu, record: true, publish: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: imu.imu
+      switch: record
+      'on': false
+      period: null
+    changes: "--- \n+++ \n@@ -12 +12 @@\n-  - { output: imu.imu, record: true, publish: true }\n+  - { output: imu.imu, publish: true }"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: imu.imu, publish: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: resource
+      ref: grid
+      switch: publish
+      'on': true
+      period: 5s
+    changes: "--- \n+++ \n@@ -12,0 +13 @@\n+  - { resource: grid, period: 5s, publish: true }"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: imu.imu, publish: true }
+      - { resource: grid, period: 5s, publish: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: trace
+      ref: bt
+      switch: record
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -13,0 +14 @@\n+  - { trace: bt, record: true }"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: imu.imu, publish: true }
+      - { resource: grid, period: 5s, publish: true }
+      - { trace: bt, record: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: imu.imu
+      switch: publish
+      'on': false
+      period: null
+    changes: "--- \n+++ \n@@ -12 +11,0 @@\n-  - { output: imu.imu, publish: true }"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { resource: grid, period: 5s, publish: true }
+      - { trace: bt, record: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: resource
+      ref: grid
+      switch: publish
+      'on': false
+      period: null
+    changes: "--- \n+++ \n@@ -12 +11,0 @@\n-  - { resource: grid, period: 5s, publish: true }"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          imu: { driver: x }
+          bt: { tree: m.xml }
+        resources:
+          grid: { type: g/G }
+        tap_record: true
+    edges: []
+    taps:
+      - { trace: bt, record: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: trace
+      ref: bt
+      switch: record
+      'on': false
+      period: null
+    changes: "--- \n+++ \n@@ -11,2 +11 @@\n-taps:\n-  - { trace: bt, record: true }\n+taps: []"
+- about: a tap's switches are written in taps:, and recording sets the box's tap_record
+  text: |
+    version: 1
+    boxes:
+      main: { tap_record: false, blocks: { imu: { driver: x } } }
+    taps: [{ output: imu.a, publish: true }]
+  cases:
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: imu.b
+      switch: record
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -3,2 +3,2 @@\n-  main: { tap_record: false, blocks: { imu: { driver: x } } }\n-taps: [{ output: imu.a, publish: true }]\n+  main: { tap_record: true, blocks: { imu: { driver: x } } }\n+taps: [{ output: imu.a, publish: true }, { output: imu.b, record: true }]"
+- about: 'a tap inside a sub-graph instance (<instance>/<block>...): written on the instance''s box, renamed and removed with it'
+  text: |
+    version: 1
+    boxes:
+      vision:
+        blocks:
+          slam: { subgraph: pkg://orb/slam.subgraph.yaml }
+    edges: []
+  cases:
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: slam/tracking.pose
+      switch: record
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+    tap_record: true\n@@ -6,0 +8,2 @@\n+taps:\n+  - { output: slam/tracking.pose, record: true }"
+  - ops:
+    - op: set_tap
+      kind: probe
+      ref: slam/tracking
+      switch: record
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+    tap_record: true\n@@ -6,0 +8,2 @@\n+taps:\n+  - { probe: slam/tracking, record: true }"
+  - ops:
+    - op: set_tap
+      kind: key
+      ref: slam/tracking/state
+      switch: publish
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -6,0 +7,2 @@\n+taps:\n+  - { key: slam/tracking/state, publish: true }"
+- about: 'a tap inside a sub-graph instance (<instance>/<block>...): written on the instance''s box, renamed and removed with it'
+  text: |
+    version: 1
+    boxes:
+      vision:
+        blocks:
+          slam: { subgraph: pkg://orb/slam.subgraph.yaml }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: slam/tracking.pose, record: true }
+  cases:
+  - ops:
+    - op: set_tap
+      kind: trace
+      ref: slam/tracking
+      switch: record
+      'on': true
+      period: null
+    changes: "--- \n+++ \n@@ -9,0 +10 @@\n+  - { trace: slam/tracking, record: true }"
+- about: 'a tap inside a sub-graph instance (<instance>/<block>...): written on the instance''s box, renamed and removed with it'
+  text: |
+    version: 1
+    boxes:
+      vision:
+        blocks:
+          slam: { subgraph: pkg://orb/slam.subgraph.yaml }
+        tap_record: true
+    edges: []
+    taps:
+      - { output: slam/tracking.pose, record: true }
+      - { trace: slam/tracking, record: true }
+  cases:
+  - ops:
+    - op: rename
+      from: slam
+      to: vo
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\n+      vo: { subgraph: pkg://orb/slam.subgraph.yaml }\n@@ -9,2 +9,2 @@\n-  - { output: slam/tracking.pose, record: true }\n-  - { trace: slam/tracking, record: true }\n+  - { output: vo/tracking.pose, record: true }\n+  - { trace: vo/tracking, record: true }"
+  - ops:
+    - op: remove
+      nodes:
+      - slam
+    changes: "--- \n+++ \n@@ -4,2 +4 @@\n-    blocks:\n-      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\n+    blocks: {}\n@@ -8,3 +7 @@\n-taps:\n-  - { output: slam/tracking.pose, record: true }\n-  - { trace: slam/tracking, record: true }\n+taps: []"
+- about: 'a tap inside a sub-graph instance (<instance>/<block>...): written on the instance''s box, renamed and removed with it'
+  text: |
+    version: 1
+    boxes:
+      vision:
+        blocks:
+          slam: { subgraph: pkg://orb/slam.subgraph.yaml }
+        tap_record: true
+    edges: []
+    taps:
+      - { probe: slam/tracking, record: true }
+  cases:
+  - ops:
+    - op: rename
+      from: slam
+      to: vo
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\n+      vo: { subgraph: pkg://orb/slam.subgraph.yaml }\n@@ -9 +9 @@\n-  - { probe: slam/tracking, record: true }\n+  - { probe: vo/tracking, record: true }"
+  - ops:
+    - op: remove
+      nodes:
+      - slam
+    changes: "--- \n+++ \n@@ -4,2 +4 @@\n-    blocks:\n-      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\n+    blocks: {}\n@@ -8,2 +7 @@\n-taps:\n-  - { probe: slam/tracking, record: true }\n+taps: []"
+- about: 'a tap inside a sub-graph instance (<instance>/<block>...): written on the instance''s box, renamed and removed with it'
+  text: |
+    version: 1
+    boxes:
+      vision:
+        blocks:
+          slam: { subgraph: pkg://orb/slam.subgraph.yaml }
+    edges: []
+    taps:
+      - { key: slam/tracking/state, publish: true }
+  cases:
+  - ops:
+    - op: rename
+      from: slam
+      to: vo
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\n+      vo: { subgraph: pkg://orb/slam.subgraph.yaml }\n@@ -8 +8 @@\n-  - { key: slam/tracking/state, publish: true }\n+  - { key: vo/tracking/state, publish: true }"
+  - ops:
+    - op: remove
+      nodes:
+      - slam
+    changes: "--- \n+++ \n@@ -4,2 +4 @@\n-    blocks:\n-      slam: { subgraph: pkg://orb/slam.subgraph.yaml }\n+    blocks: {}\n@@ -7,2 +6 @@\n-taps:\n-  - { key: slam/tracking/state, publish: true }\n+taps: []"
+- about: setBoxKey writes, changes and takes out a box's workers
+  text: |
+    boxes:
+      slam:
+        blocks:
+          a: { algorithm: x }
+      io:
+        workers: 1  # one
+        blocks: {}
+  cases:
+  - ops:
+    - op: set_box
+      box: slam
+      key: workers
+      value: '6'
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+    workers: 6"
+  - ops:
+    - op: set_box
+      box: io
+      key: workers
+      value: '3'
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-    workers: 1  # one\n+    workers: 3  # one"
+  - ops:
+    - op: set_box
+      box: io
+      key: workers
+      value: null
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-    workers: 1  # one"
+  - ops:
+    - op: set_box
+      box: nope
+      key: workers
+      value: '2'
+    error: there is no box 'nope' written as a map in this file
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          pid:
+            algorithm: Pid   # the wheel loop
+            params: config://pid.yaml
+          y: { algorithm: Y }
+      b:
+        blocks: { x: { algorithm: X } }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -5,3 +4,0 @@\n-      pid:\n-        algorithm: Pid   # the wheel loop\n-        params: config://pid.yaml\n@@ -10 +7,5 @@\n-    blocks: { x: { algorithm: X } }\n+    blocks: { x: { algorithm: X }, pid: {\n+        algorithm: Pid, # the wheel loop\n+        params: config://pid.yaml\n+      }\n+      }"
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          pid: { algorithm: Pid,   # the wheel loop
+                 params: config://pid.yaml }
+          y: { algorithm: Y }
+      b:
+        blocks: { x: { algorithm: X } }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -5,2 +4,0 @@\n-      pid: { algorithm: Pid,   # the wheel loop\n-             params: config://pid.yaml }\n@@ -9 +7,3 @@\n-    blocks: { x: { algorithm: X } }\n+    blocks: { x: { algorithm: X }, pid: { algorithm: Pid,   # the wheel loop\n+      params: config://pid.yaml }\n+      }"
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks: { pid: { algorithm: Pid,  # loop
+          params: config://pid.yaml }, y: { algorithm: Y } }
+      b:
+        blocks:
+          x: { algorithm: X }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -4,2 +4 @@\n-    blocks: { pid: { algorithm: Pid,  # loop\n-      params: config://pid.yaml }, y: { algorithm: Y } }\n+    blocks: { y: { algorithm: Y } }\n@@ -8,0 +8,2 @@\n+      pid: { algorithm: Pid,  # loop\n+        params: config://pid.yaml }"
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          pid: { algorithm: Pid, params: config://pid.yaml }   # the wheel loop
+          y: { algorithm: Y }
+      b:
+        blocks: { x: { algorithm: X } }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-      pid: { algorithm: Pid, params: config://pid.yaml }   # the wheel loop\n@@ -8 +7,2 @@\n-    blocks: { x: { algorithm: X } }\n+    blocks: { x: { algorithm: X }, pid: { algorithm: Pid, params: config://pid.yaml } # the wheel loop\n+      }"
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          y: { algorithm: Y }
+          # the wheel loop
+          # PI only
+          pid: { algorithm: Pid, params: config://pid.yaml }
+      b:
+        blocks: { x: { algorithm: X } }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -5,0 +6,2 @@\n+  b:\n+    blocks: { x: { algorithm: X },\n@@ -9,2 +11 @@\n-  b:\n-    blocks: { x: { algorithm: X } }\n+      }"
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          y: { algorithm: Y }
+          # the wheel loop
+          # PI only
+          pid: { algorithm: Pid, params: config://pid.yaml }
+      b:
+        blocks:
+          x: { algorithm: X }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -5,0 +6,3 @@\n+  b:\n+    blocks:\n+      x: { algorithm: X }\n@@ -9,3 +11,0 @@\n-  b:\n-    blocks:\n-      x: { algorithm: X }"
+- about: a move keeps the comments of what it moves, and never joins a line that has one
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          # sensors
+
+          pid: { algorithm: Pid, params: config://pid.yaml }
+          y: { algorithm: Y }
+      b:
+        blocks:
+          x: { algorithm: X }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - pid
+      box: b
+    changes: "--- \n+++ \n@@ -7 +6,0 @@\n-      pid: { algorithm: Pid, params: config://pid.yaml }\n@@ -11,0 +11 @@\n+      pid: { algorithm: Pid, params: config://pid.yaml }"
+- about: taking items out of a { } written over lines keeps the comments of the ones that stay
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks: { x: { algorithm: X },  # the camera
+          pid: { algorithm: Pid },  # the loop
+          y: { algorithm: Y } }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - pid
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-      pid: { algorithm: Pid },  # the loop"
+  - ops:
+    - op: remove
+      nodes:
+      - pid
+      - y
+    changes: "--- \n+++ \n@@ -4,3 +4,2 @@\n-    blocks: { x: { algorithm: X },  # the camera\n-      pid: { algorithm: Pid },  # the loop\n-      y: { algorithm: Y } }\n+    blocks: { x: { algorithm: X }  # the camera\n+      }"
+  - ops:
+    - op: remove
+      nodes:
+      - x
+      - pid
+      - y
+    changes: "--- \n+++ \n@@ -4,3 +4 @@\n-    blocks: { x: { algorithm: X },  # the camera\n-      pid: { algorithm: Pid },  # the loop\n-      y: { algorithm: Y } }\n+    blocks: {}"
+- about: 'an input''s queue: written in the block''s queue:, its depth and its policy apart, and taken out'
+  text: |
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: x }   # mine
+  cases:
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x }   # mine\n+      a: { algorithm: x, queue: { i: 4 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+      policy: null
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x }   # mine\n+      a: { algorithm: x, queue: { i: 4 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x }   # mine\n+      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest } } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: null
+    changes: ''
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 0
+    error: a queue's depth is a whole number, 1 or more
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: -1
+    error: a queue's depth is a whole number, 1 or more
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 1.5
+    error: 'set_queue: ''depth'' is a whole number'
+  - ops:
+    - op: set_queue
+      block: nope
+      port: i
+      depth: 1
+    error: there is no block 'nope' in a box of this file
+- about: 'an input''s queue: written in the block''s queue:, its depth and its policy apart, and taken out'
+  text: |
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest }, j: 2 } }   # mine
+  cases:
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 9
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest }, j: 2 } }   # mine\n+      a: { algorithm: x, queue: { i: { depth: 9, policy: drop_newest }, j: 2 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+      policy: null
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest }, j: 2 } }   # mine\n+      a: { algorithm: x, queue: { i: { depth: 4 }, j: 2 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+      policy: drop_oldest
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest }, j: 2 } }   # mine\n+      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_oldest }, j: 2 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: null
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest }, j: 2 } }   # mine\n+      a: { algorithm: x, queue: { j: 2 } }   # mine"
+- about: 'an input''s queue: written in the block''s queue:, its depth and its policy apart, and taken out'
+  text: |
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: x, queue: { i: 4 } }   # mine
+  cases:
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 2
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: 4 } }   # mine\n+      a: { algorithm: x, queue: { i: 2 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: 4 } }   # mine\n+      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest } } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: j
+      depth: 2
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: 4 } }   # mine\n+      a: { algorithm: x, queue: { i: 4, j: 2 } }   # mine"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: null
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-      a: { algorithm: x, queue: { i: 4 } }   # mine\n+      a: { algorithm: x }   # mine"
+- about: 'an input''s queue: written in the block''s queue:, its depth and its policy apart, and taken out'
+  text: |
+    boxes:
+      main:
+        blocks:
+          a:
+            algorithm: x
+            queue:
+              # why
+              i:
+                depth: 4   # items
+  cases:
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 8
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -9 +9,2 @@\n-            depth: 4   # items\n+            depth: 8   # items\n+            policy: drop_newest"
+- about: 'an input''s queue: written in the block''s queue:, its depth and its policy apart, and taken out'
+  text: |
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: x, queue: 3 }   # mine
+  cases:
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 1
+    error: 'a.queue is not a map: change it in the text'
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - a.o -> b.i   # mine
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: reliable
+      depth: 8
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-  - a.o -> b.i   # mine\n+  - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 8 } }   # mine"
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - from: a.o
+        to: b.i
+        link: ros
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: null
+      depth: 4
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+    qos: { depth: 4 }"
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - { from: a.o, to: b.i, qos: { depth: 4 } }
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: reliable
+      depth: 8
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-  - { from: a.o, to: b.i, qos: { depth: 4 } }\n+  - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 8 } }"
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: null
+      depth: null
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-  - { from: a.o, to: b.i, qos: { depth: 4 } }\n+  - { from: a.o, to: b.i }"
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: best_effort
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-  - { from: a.o, to: b.i, qos: { depth: 4 } }\n+  - { from: a.o, to: b.i, qos: { reliability: best_effort, depth: 4 } }"
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 4 } }
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      depth: null
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-  - { from: a.o, to: b.i, qos: { reliability: reliable, depth: 4 } }\n+  - { from: a.o, to: b.i, qos: { reliability: reliable } }"
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - a.o -> b.i
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: null
+      depth: null
+    changes: ''
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: x.i
+      reliability: reliable
+      depth: 8
+    error: there is no edge a.o -> x.i in this file
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: null
+      depth: 0
+    error: a connection's depth is a whole number, 1 or more
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - a.o -> [b.i, c.i]
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: c.i
+      reliability: reliable
+      depth: 8
+    changes: "--- \n+++ \n@@ -2 +2,2 @@\n-  - a.o -> [b.i, c.i]\n+  - a.o -> [b.i]\n+  - { from: a.o, to: c.i, qos: { reliability: reliable, depth: 8 } }"
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges:
+      - { from: a.o, to: [b.i, c.i], link: shm, qos: { depth: 2 } }
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: null
+      depth: null
+    changes: "--- \n+++ \n@@ -2 +2,2 @@\n-  - { from: a.o, to: [b.i, c.i], link: shm, qos: { depth: 2 } }\n+  - { from: a.o, to: [c.i], link: shm, qos: { depth: 2 } }\n+  - { from: a.o, to: b.i, link: shm }"
+- about: 'a connection''s QoS: in place, out of a list of targets, and taken out'
+  text: |
+    edges: [a.o -> b.i]
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      reliability: reliable
+      depth: 8
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-edges: [a.o -> b.i]\n+edges: [{ from: a.o, to: b.i, qos: { reliability: reliable, depth: 8 } }]"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+  cases:
+  - ops:
+    - op: add_group
+      name: loop
+      blocks:
+      - e
+      - p
+      - m
+      period: 2ms
+      jitter_warn: 20%
+      rt_priority: 80
+      cpu: null
+    changes: "--- \n+++ \n@@ -18,0 +19,2 @@\n+groups:\n+  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }
+  cases:
+  - ops:
+    - op: add_group
+      name: loop
+      blocks:
+      - t
+      period: 1ms
+      jitter_warn: null
+      rt_priority: null
+      cpu: null
+    error: there is a group 'loop' already
+  - ops:
+    - op: add_group
+      name: 1x
+      blocks:
+      - t
+      period: 1ms
+      jitter_warn: null
+      rt_priority: null
+      cpu: null
+    error: '''1x'' cannot be a group''s name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: add_group
+      name: slow
+      blocks:
+      - t
+      period: 1s
+      jitter_warn: null
+      rt_priority: null
+      cpu: null
+    changes: "--- \n+++ \n@@ -20,0 +21 @@\n+  slow: { period: 1s, blocks: [t] }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: set_group_blocks
+      group: loop
+      blocks:
+      - e
+      - p
+    changes: "--- \n+++ \n@@ -20 +20 @@\n-  loop: { period: 2ms, blocks: [e, p, m], jitter_warn: 20%, rt_priority: 80 }\n+  loop: { period: 2ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop: { period: 2ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: set_group
+      group: loop
+      key: period
+      value: 1ms
+    changes: "--- \n+++ \n@@ -20 +20 @@\n-  loop: { period: 2ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }\n+  loop: { period: 1ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop: { period: 1ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: set_group
+      group: loop
+      key: cpu
+      value: '3'
+    changes: "--- \n+++ \n@@ -20 +20 @@\n-  loop: { period: 1ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80 }\n+  loop: { period: 1ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80, cpu: 3 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop: { period: 1ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80, cpu: 3 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: set_group
+      group: loop
+      key: jitter_warn
+      value: null
+    changes: "--- \n+++ \n@@ -20 +20 @@\n-  loop: { period: 1ms, blocks: [e, p], jitter_warn: 20%, rt_priority: 80, cpu: 3 }\n+  loop: { period: 1ms, blocks: [e, p], rt_priority: 80, cpu: 3 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop:
+        period: 2ms  # the motor's rate
+        blocks:
+          - e
+          - p
+  cases:
+  - ops:
+    - op: set_group
+      group: loop
+      key: period
+      value: 4ms
+    changes: "--- \n+++ \n@@ -21 +21 @@\n-    period: 2ms  # the motor's rate\n+    period: 4ms  # the motor's rate"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop:
+        period: 4ms  # the motor's rate
+        blocks:
+          - e
+          - p
+  cases:
+  - ops:
+    - op: set_group_blocks
+      group: loop
+      blocks:
+      - e
+      - p
+      - m
+    changes: "--- \n+++ \n@@ -22,3 +22 @@\n-    blocks:\n-      - e\n-      - p\n+    blocks: [e, p, m]"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          p: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> p.x
+      - p.y -> m.cmd
+      - c.y -> p.gain
+    groups:
+      loop: { period: 1ms, blocks: [e, p], rt_priority: 80, cpu: 3 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: rename
+      from: p
+      to: pid2
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-      p: { algorithm: pid }\n+      pid2: { algorithm: pid }\n@@ -16,3 +16,3 @@\n-  - e.y -> p.x\n-  - p.y -> m.cmd\n-  - c.y -> p.gain\n+  - e.y -> pid2.x\n+  - pid2.y -> m.cmd\n+  - c.y -> pid2.gain\n@@ -20 +20 @@\n-  loop: { period: 1ms, blocks: [e, p], rt_priority: 80, cpu: 3 }\n+  loop: { period: 1ms, blocks: [e, pid2], rt_priority: 80, cpu: 3 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          pid2: { algorithm: pid }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges:
+      - e.y -> pid2.x
+      - pid2.y -> m.cmd
+      - c.y -> pid2.gain
+    groups:
+      loop: { period: 1ms, blocks: [e, pid2], rt_priority: 80, cpu: 3 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - pid2
+    changes: "--- \n+++ \n@@ -7 +6,0 @@\n-      pid2: { algorithm: pid }\n@@ -15,4 +14 @@\n-edges:\n-  - e.y -> pid2.x\n-  - pid2.y -> m.cmd\n-  - c.y -> pid2.gain\n+edges: []\n@@ -20 +16 @@\n-  loop: { period: 1ms, blocks: [e, pid2], rt_priority: 80, cpu: 3 }\n+  loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          t: { algorithm: timer }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges: []
+    groups:
+      loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }
+      slow: { period: 1s, blocks: [t] }
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - t
+    changes: "--- \n+++ \n@@ -9 +8,0 @@\n-      t: { algorithm: timer }\n@@ -17 +15,0 @@\n-  slow: { period: 1s, blocks: [t] }"
+- about: 'groups are written in the file''s own lines: added, their blocks and settings changed, taken out with their blocks'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          e: { device: enc }
+          m: { algorithm: Motor }
+          c: { driver: cam }
+          s: { algorithm: pair }
+      other:
+        blocks:
+          e2: { device: enc }
+    edges: []
+    groups:
+      loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }
+  cases:
+  - ops:
+    - op: remove
+      groups:
+      - loop
+    changes: "--- \n+++ \n@@ -14,2 +14 @@\n-groups:\n-  loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }\n+groups: {}"
+  - ops:
+    - op: set_group_blocks
+      group: loop
+      blocks: []
+    changes: "--- \n+++ \n@@ -14,2 +14 @@\n-groups:\n-  loop: { period: 1ms, blocks: [e], rt_priority: 80, cpu: 3 }\n+groups: {}"
+- about: 'Replace: tree files are candidates by their interface, and a tree can be replaced'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          nav: { tree: trees/nav.tree.yaml }
+          s: { algorithm: sink }
+    edges:
+      - nav.cmd -> s.image
+      - nav.extra -> s.image
+  cases:
+  - ops:
+    - op: replace_block
+      block: nav
+      kind: algorithm
+      type: planner
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      nav: { tree: trees/nav.tree.yaml }\n+      nav: { algorithm: planner }"
+- about: 'Replace: tree files are candidates by their interface, and a tree can be replaced'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          c: { driver: cam_live }
+  cases:
+  - ops:
+    - op: replace_block
+      block: c
+      kind: tree
+      type: trees/cam.tree.yaml
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      c: { driver: cam_live }\n+      c: { tree: trees/cam.tree.yaml }"
+- about: 'a ROS boundary block''s needs: a topic for each port its type gives none, or its service'
+  text: ''
+  cases:
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+      topics:
+        scan: /scan
+        imu: /imu,raw
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in, topics: { scan: /scan, imu: \"/imu,raw\" } }"
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+      service: /nav/reset
+      timeout: 2s
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in, service: { name: /nav/reset, timeout: 2s } }"
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+      service: /nav/go
+      timeout: null
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in, service: { name: /nav/go } }"
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in }"
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+      files:
+      - bags://a.mcap
+      topics:
+        scan: /scan
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in, file: bags://a.mcap, topics: { scan: /scan } }"
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+      files:
+      - bags://a.mcap
+      - bags://b, c.mcap
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in, file: [bags://a.mcap, \"bags://b, c.mcap\"] }"
+  - ops:
+    - op: add_block
+      box: null
+      name: n
+      kind: ros
+      type: scan_in
+      files: []
+    changes: "--- \n+++ \n@@ -0,0 +1,4 @@\n+boxes:\n+  main:\n+    blocks:\n+      n: { ros: scan_in }"
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other: { algorithm: Pid }
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: max_speed
+      entry: max_wheel
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      other: { algorithm: Pid }\n+      other: { algorithm: Pid, hardware: { max_speed: max_wheel } }"
+  - ops:
+    - op: map_hardware
+      block: other
+      field: wheel_radius
+      entry: null
+    changes: ''
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: max_speed
+      entry: top_speed
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      other: { algorithm: Pid, hardware: { max_speed: max_wheel } }\n+      other: { algorithm: Pid, hardware: { max_speed: top_speed } }"
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other: { algorithm: Pid, hardware: { max_speed: top_speed } }
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: wheel_radius
+      entry: radius
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      other: { algorithm: Pid, hardware: { max_speed: top_speed } }\n+      other: { algorithm: Pid, hardware: { max_speed: top_speed, wheel_radius: radius } }"
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other: { algorithm: Pid, hardware: { max_speed: top_speed, wheel_radius: radius } }
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: max_speed
+      entry: null
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      other: { algorithm: Pid, hardware: { max_speed: top_speed, wheel_radius: radius } }\n+      other: { algorithm: Pid, hardware: { wheel_radius: radius } }"
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other: { algorithm: Pid, hardware: { wheel_radius: radius } }
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: wheel_radius
+      entry: null
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      other: { algorithm: Pid, hardware: { wheel_radius: radius } }\n+      other: { algorithm: Pid }"
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other:
+            algorithm: Pid
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: max_speed
+      entry: max_wheel
+    changes: "--- \n+++ \n@@ -10,0 +11,2 @@\n+        hardware:\n+          max_speed: max_wheel"
+- about: 'hardware: each field as fw check read it, the problem a click fixes, and hardware: written from the details'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          pid: { algorithm: Pid, hardware: { max_speed: max_wheel } }
+          other:
+            algorithm: Pid
+            hardware:
+              max_speed: max_wheel
+    edges:
+      - robot://rover/hardware -> pid.hw
+  cases:
+  - ops:
+    - op: map_hardware
+      block: other
+      field: max_speed
+      entry: null
+    changes: "--- \n+++ \n@@ -11,2 +10,0 @@\n-        hardware:\n-          max_speed: max_wheel"
+- about: 'hardware: robots: written by Add robot or from the world; one robot only'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+  cases:
+  - ops:
+    - op: add_robot
+      name: rover
+      kind: rover
+      path: /robots/rover
+      instance: null
+      sim_mode: null
+    changes: "--- \n+++ \n@@ -2,0 +3,2 @@\n+robots:\n+  rover: { kind: rover, path: /robots/rover }"
+  - ops:
+    - op: add_robot
+      name: r1
+      kind: rover
+      path: null
+      instance: r1
+      sim_mode: lockstep
+    changes: "--- \n+++ \n@@ -2,0 +3,3 @@\n+robots:\n+  r1: { kind: rover, instance: r1 }\n+sim: { mode: lockstep }"
+- about: 'hardware: robots: written by Add robot or from the world; one robot only'
+  text: |
+    version: 1
+    boxes: {}
+  cases:
+  - ops:
+    - op: add_robot
+      name: rover
+      kind: rover
+      path: null
+      instance: null
+      sim_mode: null
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+robots:\n+  rover: { kind: rover }"
+- about: 'hardware: robots: written by Add robot or from the world; one robot only'
+  text: |
+    { version: 1 }
+  cases:
+  - ops:
+    - op: add_robot
+      name: rover
+      kind: rover
+      path: null
+      instance: null
+      sim_mode: null
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-{ version: 1 }\n+{ version: 1, robots: { rover: { kind: rover } } }"
+- about: 'hardware: robots: written by Add robot or from the world; one robot only'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+  cases:
+  - ops:
+    - op: add_robot
+      name: rover
+      kind: rover
+      path: /robots/rover
+      instance: null
+      sim_mode: null
+    changes: ''
+  - ops:
+    - op: add_robot
+      name: r2
+      kind: rover
+      path: null
+      instance: null
+      sim_mode: null
+    error: 'the graph has the robot rover already: multi-robot is not supported yet'
+- about: 'the world''s instance goes in the robots: entry'
+  text: |
+    version: 1
+    ros_distro: humble
+    sim: { mode: lockstep }
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_instance
+      instance: r2
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  rover: { kind: rover, path: /robots/rover }\n+  rover: { kind: rover, path: /robots/rover, instance: r2 }"
+- about: 'the world''s instance goes in the robots: entry'
+  text: |
+    version: 1
+    ros_distro: humble
+    sim: { mode: lockstep }
+    robots:
+      rover: { kind: rover, path: /robots/rover, instance: r2 }
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_instance
+      instance: r3
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  rover: { kind: rover, path: /robots/rover, instance: r2 }\n+  rover: { kind: rover, path: /robots/rover, instance: r3 }"
+- about: 'the world''s instance goes in the robots: entry'
+  text: |
+    version: 1
+    ros_distro: humble
+    sim: { mode: lockstep }
+    robots:
+      rover: { kind: rover, path: /robots/rover, instance: r3 }
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_instance
+      instance: null
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  rover: { kind: rover, path: /robots/rover, instance: r3 }\n+  rover: { kind: rover, path: /robots/rover }"
+- about: 'the world''s instance goes in the robots: entry'
+  text: |
+    version: 1
+    ros_distro: humble
+    sim: {}
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_instance
+      instance: r1
+    error: 'the graph has no robot yet: Add robot… first (its instance is in its robots: entry)'
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: lockstep
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+sim: { mode: lockstep }"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: step_timeout
+      value: 500ms
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-sim: { mode: lockstep }\n+sim: { mode: lockstep, step_timeout: 500ms }"
+  - ops:
+    - op: set_sim
+      key: mode
+      value: null
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-sim: { mode: lockstep }\n+sim: {}"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    sim: { mode: lockstep, step_timeout: 500ms }
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: step_timeout
+      value: 3s
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-sim: { mode: lockstep, step_timeout: 500ms }\n+sim: { mode: lockstep, step_timeout: 3s }"
+  - ops:
+    - op: set_sim
+      key: mode
+      value: null
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-sim: { mode: lockstep, step_timeout: 500ms }\n+sim: { step_timeout: 500ms }"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    sim: { step_timeout: 500ms }
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: null
+    changes: ''
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    boxes:
+      main:
+        blocks:
+          a: { driver: Imu, sim: { imu: imu } }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: lockstep
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+sim: { mode: lockstep }"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          a: { driver: Imu, sim: { imu: imu } }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: null
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-sim: { mode: lockstep }"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    sim:
+      mode: realtime  # the world's pace
+      step_timeout: 1.5s
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: lockstep
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  mode: realtime  # the world's pace\n+  mode: lockstep  # the world's pace"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover }
+    sim:
+      mode: lockstep  # the world's pace
+      step_timeout: 1.5s
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_sim
+      key: step_timeout
+      value: null
+    changes: "--- \n+++ \n@@ -7 +6,0 @@\n-  step_timeout: 1.5s"
+  - ops:
+    - op: set_sim
+      key: mode
+      value: null
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-  mode: lockstep  # the world's pace"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: lockstep
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+sim: { mode: lockstep }"
+- about: 'sim: mode and step_timeout from the robot node: written after robots:, set in place, and taken out'
+  text: |
+    version: 1
+    sim: lockstep
+  cases:
+  - ops:
+    - op: set_sim
+      key: mode
+      value: lockstep
+    error: 'sim: is not a map: change it in the text'
+- about: 'hardware: Change robot keeps the robot''s name in the graph; a graph with sim: only gets robots:'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: /robots/rover, instance: r1 }
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: fw/Not }
+    edges:
+      - robot://rover/hardware -> a.hw
+  cases:
+  - ops:
+    - op: replace_robot
+      kind: crawler
+      path: ../robots/crawler
+      instance: null
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  rover: { kind: rover, path: /robots/rover, instance: r1 }\n+  rover: { kind: crawler, path: ../robots/crawler }"
+- about: 'hardware: Change robot keeps the robot''s name in the graph; a graph with sim: only gets robots:'
+  text: |
+    version: 1
+    ros_distro: humble
+    sim: { mode: lockstep }
+    boxes: {}
+  cases:
+  - ops:
+    - op: replace_robot
+      kind: crawler
+      path: /robots/crawler
+      instance: null
+    changes: "--- \n+++ \n@@ -2,0 +3,2 @@\n+robots:\n+  crawler: { kind: crawler, path: /robots/crawler }"
+- about: 'sim: a block''s targets, from the toggle on the block: real only, sim only, both again'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_targets
+      block: wheels
+      targets:
+      - real
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { speeds: joints } }\n+      wheels: { device: WheelBus, sim: { speeds: joints }, targets: [real] }"
+  - ops:
+    - op: set_targets
+      block: wheels
+      targets: null
+    changes: ''
+  - ops:
+    - op: set_targets
+      block: lidar
+      targets:
+      - sim
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-      lidar: { driver: Lidar, targets: [real] }\n+      lidar: { driver: Lidar, targets: [sim] }"
+- about: 'sim: a block''s targets, from the toggle on the block: real only, sim only, both again'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints }, targets: [real] }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_targets
+      block: wheels
+      targets:
+      - sim
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { speeds: joints }, targets: [real] }\n+      wheels: { device: WheelBus, sim: { speeds: joints }, targets: [sim] }"
+- about: 'sim: a block''s targets, from the toggle on the block: real only, sim only, both again'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints }, targets: [sim] }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_targets
+      block: wheels
+      targets: null
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { speeds: joints }, targets: [sim] }\n+      wheels: { device: WheelBus, sim: { speeds: joints } }"
+- about: 'sim: a block''s targets, from the toggle on the block: real only, sim only, both again'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [sim] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_targets
+      block: lidar
+      targets: []
+    error: 'lidar would be in no target: give it real, sim or both'
+  - ops:
+    - op: set_targets
+      block: nope
+      targets:
+      - real
+    error: there is no block 'nope' in a box of this file
+- about: 'sim: a block''s targets, from the toggle on the block: real only, sim only, both again'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          a:
+            algorithm: fw/Not
+    edges: []
+  cases:
+  - ops:
+    - op: set_targets
+      block: a
+      targets:
+      - real
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+        targets: [real]"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: bind_sim
+      block: wheels
+      port: cmd
+      resource: wheels
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { speeds: joints } }\n+      wheels: { device: WheelBus, sim: { speeds: joints, cmd: wheels } }"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints, cmd: wheels } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: bind_sim
+      block: wheels
+      port: speeds
+      resource: imu
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { speeds: joints, cmd: wheels } }\n+      wheels: { device: WheelBus, sim: { speeds: imu, cmd: wheels } }"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: imu, cmd: wheels } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: bind_sim
+      block: wheels
+      port: speeds
+      resource: null
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { speeds: imu, cmd: wheels } }\n+      wheels: { device: WheelBus, sim: { cmd: wheels } }"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { cmd: wheels } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: bind_sim
+      block: wheels
+      port: cmd
+      resource: null
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-      wheels: { device: WheelBus, sim: { cmd: wheels } }\n+      wheels: { device: WheelBus }"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: bind_sim
+      block: wheels
+      port: cmd
+      resource: null
+    changes: ''
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          imu:
+            driver: ImuSerial
+  cases:
+  - ops:
+    - op: bind_sim
+      block: imu
+      port: imu
+      resource: imu
+    changes: "--- \n+++ \n@@ -7,0 +8,2 @@\n+        sim:\n+          imu: imu"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        blocks:
+          imu:
+            driver: ImuSerial
+            sim:
+              imu: imu
+  cases:
+  - ops:
+    - op: bind_sim
+      block: imu
+      port: imu
+      resource: null
+    changes: "--- \n+++ \n@@ -8,2 +7,0 @@\n-        sim:\n-          imu: imu"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+    taps:
+      - { output: truth.pose, publish: true }
+  cases:
+  - ops:
+    - op: bind_sim
+      block: truth
+      port: pose
+      resource: null
+    changes: "--- \n+++ \n@@ -10 +9,0 @@\n-      truth: { sim: { pose: truth/base_link }, targets: [sim] }\n@@ -14,2 +13 @@\n-taps:\n-  - { output: truth.pose, publish: true }\n+taps: []"
+- about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link, imu: imu }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+    taps:
+      - { output: truth.pose, publish: true }
+  cases:
+  - ops:
+    - op: bind_sim
+      block: truth
+      port: imu
+      resource: null
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-      truth: { sim: { pose: truth/base_link, imu: imu }, targets: [sim] }\n+      truth: { sim: { pose: truth/base_link }, targets: [sim] }"
+- about: 'sim: a block only in the world, and the robot the graph drives'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: add_sim_block
+      box: main
+      name: base
+      port: base_link
+      resource: truth/base_link
+    changes: "--- \n+++ \n@@ -12,0 +13 @@\n+      base: { sim: { base_link: truth/base_link }, targets: [sim] }"
+  - ops:
+    - op: add_sim_block
+      box: main
+      name: truth
+      port: x
+      resource: imu
+    error: '''truth'' is already in this graph'
+- about: 'sim: a block only in the world, and the robot the graph drives'
+  text: |
+    version: 1
+    ros_distro: humble
+    sim: { mode: lockstep }
+    boxes: {}
+  cases:
+  - ops:
+    - op: add_robot
+      name: rover
+      kind: rover
+      path: /robots/rover
+      instance: r2
+      sim_mode: null
+    changes: "--- \n+++ \n@@ -2,0 +3,2 @@\n+robots:\n+  rover: { kind: rover, path: /robots/rover, instance: r2 }"
+- about: 'sim: which of the world''s robots, written and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_instance
+      instance: r2
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  rover: { kind: rover, path: ../rover }\n+  rover: { kind: rover, path: ../rover, instance: r2 }"
+  - ops:
+    - op: set_instance
+      instance: null
+    changes: ''
+- about: 'sim: which of the world''s robots, written and taken out'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover, instance: r2 }
+    sim: { mode: lockstep }
+    boxes:
+      main:
+        blocks:
+          wheels: { device: WheelBus, sim: { speeds: joints } }
+          truth: { sim: { pose: truth/base_link }, targets: [sim] }
+          lidar: { driver: Lidar, targets: [real] }
+          plan: { algorithm: fw/Not }
+    edges: []
+  cases:
+  - ops:
+    - op: set_instance
+      instance: r1
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  rover: { kind: rover, path: ../rover, instance: r2 }\n+  rover: { kind: rover, path: ../rover, instance: r1 }"
+  - ops:
+    - op: set_instance
+      instance: null
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  rover: { kind: rover, path: ../rover, instance: r2 }\n+  rover: { kind: rover, path: ../rover }"
+- about: the palette lists the project's sub-graphs and installed ones; drops name instances drive_loop, drive_loop_2
+  text: |
+    boxes:
+      main:
+        blocks:
+          a: { algorithm: Plan }
+  cases:
+  - ops:
+    - op: add_block
+      box: main
+      name: drive_loop
+      kind: subgraph
+      type: pkg://p/drive_loop.subgraph.yaml
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+      drive_loop: { subgraph: pkg://p/drive_loop.subgraph.yaml }"
+- about: Extract to Subgraph moves blocks of one box into a file and routes every crossing connection through a port
+  text: |
+    version: 1
+    boxes:
+      main:
+        resources:
+          grid: { type: a/M }
+        blocks:
+          src: { driver: cam }
+          plan: { algorithm: Plan, threads: 2 }
+          act: { algorithm: fw/Not }
+          sink: { algorithm: fw/Not }
+          prov: { algorithm: Plan }
+          other: { algorithm: Plan, hardware: { max: m } }
+    groups:
+      loop: { period: 2ms, blocks: [plan, act] }
+    edges:
+      - src.out -> plan.g
+      - config://plan.yaml -> plan.params
+      - grid -> plan.m
+      - plan.o -> act.a
+      - act.out -> [sink.a, prov.g]
+      - plan.c -> prov.s
+      - prov.c -> plan.s
+  cases:
+  - extract:
+      blocks:
+      - plan
+      - act
+      instance: planner
+      ref: subgraphs/planner.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+      description: plans and acts
+    changes: "--- \n+++ \n@@ -8,2 +7,0 @@\n-      plan: { algorithm: Plan, threads: 2 }\n-      act: { algorithm: fw/Not }\n@@ -13,2 +11,2 @@\n-groups:\n-  loop: { period: 2ms, blocks: [plan, act] }\n+      planner: { subgraph: subgraphs/planner.subgraph.yaml }\n+groups: {}\n@@ -16,7 +14,7 @@\n-  - src.out -> plan.g\n-  - config://plan.yaml -> plan.params\n-  - grid -> plan.m\n-  - plan.o -> act.a\n-  - act.out -> [sink.a, prov.g]\n-  - plan.c -> prov.s\n-  - prov.c -> plan.s\n+  - src.out -> planner.g\n+  - config://plan.yaml -> planner.params\n+  - grid -> planner.grid\n+  - planner.out -> sink.a\n+  - planner.out -> prov.g\n+  - planner.c -> prov.s\n+  - prov.c -> planner.s"
+    file: |
+      version: 1
+      description: plans and acts
+      blocks:
+        plan: { algorithm: Plan, threads: 2 }
+        act: { algorithm: fw/Not }
+      groups:
+        loop: { period: 2ms, blocks: [ plan, act ] }
+      edges:
+        - plan.o -> act.a
+      ports:
+        inputs:
+          g: { to: plan.g }
+          params: { to: plan.params }
+        outputs:
+          out: { from: act.out }
+        resources:
+          grid: { to: plan.m }
+        calls:
+          c: { from: plan.c }
+        serves:
+          s: { to: plan.s }
+  - extract:
+      blocks:
+      - plan
+      instance: x
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: 'group ''loop'' has blocks inside and outside the selection: choose all of plan, act, or none'
+  - extract:
+      blocks:
+      - other
+      instance: x
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: '''other'' has hardware: a block in a sub-graph cannot; the instance writes them, so take them off first'
+  - extract:
+      blocks:
+      - nope
+      instance: x
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: '''nope'' is not a block of this graph'
+  - extract:
+      blocks:
+      - grid
+      instance: x
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: '''grid'' is not a block of this graph'
+  - extract:
+      blocks:
+      - sink
+      instance: Bad
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: '''Bad'' cannot be an instance''s name: lower-case letters, digits and _'
+  - extract:
+      blocks:
+      - sink
+      instance: src
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: '''src'' is already in this graph'
+  - extract:
+      blocks: []
+      instance: x
+      ref: s.subgraph.yaml
+      roles:
+        plan.m: resource
+        plan.c: call
+        prov.s: serve
+        prov.c: call
+        plan.s: serve
+    error: choose the blocks to extract
+- about: Extract to Subgraph moves blocks of one box into a file and routes every crossing connection through a port
+  text: |
+    boxes:
+      m:
+        blocks:
+          a: { algorithm: fw/Not }
+          out: { ros: nav_out, topics: { x: /x } }
+    edges:
+      - a.y -> out.x
+  cases:
+  - extract:
+      blocks:
+      - a
+      - out
+      instance: s
+      ref: s.subgraph.yaml
+      roles: {}
+    error: '''out'' is a ROS boundary: its topic and service names are the graph''s, so it stays in the graph; extract the blocks around it'
+- about: Extract to Subgraph moves blocks of one box into a file and routes every crossing connection through a port
+  text: |
+    boxes:
+      a:
+        blocks:
+          x: { algorithm: fw/Not }
+      b:
+        blocks:
+          y: { algorithm: fw/Not }
+  cases:
+  - extract:
+      blocks:
+      - x
+      - y
+      instance: s
+      ref: s.subgraph.yaml
+      roles: {}
+    error: 'the blocks are in different boxes (''a'' and ''b''): a sub-graph runs in one'
+- about: Extract to Subgraph moves blocks of one box into a file and routes every crossing connection through a port
+  text: |
+    boxes:
+      m:
+        blocks:
+          a: { algorithm: fw/Not }
+          b: { algorithm: fw/Not }
+          s: { driver: cam }
+    edges:
+      - s.out -> a.x
+      - s.out -> b.x
+  cases:
+  - extract:
+      blocks:
+      - a
+      - b
+      instance: pair
+      ref: pair.subgraph.yaml
+      roles: {}
+    changes: "--- \n+++ \n@@ -4,2 +3,0 @@\n-      a: { algorithm: fw/Not }\n-      b: { algorithm: fw/Not }\n@@ -6,0 +5 @@\n+      pair: { subgraph: pair.subgraph.yaml }\n@@ -8,2 +7,2 @@\n-  - s.out -> a.x\n-  - s.out -> b.x\n+  - s.out -> pair.x\n+  - s.out -> pair.b_x"
+    file: |
+      version: 1
+      blocks:
+        a: { algorithm: fw/Not }
+        b: { algorithm: fw/Not }
+      ports:
+        inputs:
+          x: { to: a.x }
+          b_x: { to: b.x }
+- about: extractSubgraph keeps the graph's taps of the moved blocks, on the instance
+  text: |
+    boxes:
+      main:
+        tap_record: true
+        blocks:
+          go: { algorithm: GoToGoal }
+          k: { algorithm: Kin }
+          t: { tree: trees/t.tree.yaml }
+          j: { subgraph: subgraphs/inner.subgraph.yaml }
+    edges:
+      - go.cmd -> k.cmd
+    taps:
+      - { output: go.cmd, record: true }  # the command
+      - { output: go.debug, publish: true }
+      - { output: k.out, record: true }
+      - { trace: t, record: true }
+      - { key: t/goal, publish: true }
+      - { probe: j/tracking, record: true }
+      - { output: j/b.p, record: true }
+  cases:
+  - extract:
+      blocks:
+      - go
+      - t
+      - j
+      instance: ctl
+      ref: subgraphs/ctl.subgraph.yaml
+      roles: {}
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-      go: { algorithm: GoToGoal }\n@@ -7,2 +6 @@\n-      t: { tree: trees/t.tree.yaml }\n-      j: { subgraph: subgraphs/inner.subgraph.yaml }\n+      ctl: { subgraph: subgraphs/ctl.subgraph.yaml }\n@@ -10 +8 @@\n-  - go.cmd -> k.cmd\n+  - ctl.cmd -> k.cmd\n@@ -12,2 +10,2 @@\n-  - { output: go.cmd, record: true }  # the command\n-  - { output: go.debug, publish: true }\n+  - { output: ctl.cmd, record: true }  # the command\n+  - { output: ctl/go.debug, publish: true }\n@@ -15,4 +13,4 @@\n-  - { trace: t, record: true }\n-  - { key: t/goal, publish: true }\n-  - { probe: j/tracking, record: true }\n-  - { output: j/b.p, record: true }\n+  - { trace: ctl/t, record: true }\n+  - { key: ctl/t/goal, publish: true }\n+  - { probe: ctl/j/tracking, record: true }\n+  - { output: ctl/j/b.p, record: true }"
+    file: |
+      version: 1
+      blocks:
+        go: { algorithm: GoToGoal }
+        t: { tree: trees/t.tree.yaml }
+        j: { subgraph: subgraphs/inner.subgraph.yaml }
+      ports:
+        outputs:
+          cmd: { from: go.cmd }
+- about: 'a sub-graph''s ports: exposed, fed to one more block, renamed with their block, taken out, drawn as port:// nodes'
+  text: |
+    version: 1
+    blocks:
+      ctl: { algorithm: Pid }
+      motor: { driver: Motor }
+    edges:
+      - ctl.cmd -> motor.cmd
+    ports:
+      inputs:
+        goal: { to: ctl.goal }
+  cases:
+  - ops:
+    - op: add_port
+      side: outputs
+      name: torque
+      end: motor.torque
+    changes: "--- \n+++ \n@@ -9,0 +10,2 @@\n+  outputs:\n+    torque: { from: motor.torque }"
+- about: 'a sub-graph''s ports: exposed, fed to one more block, renamed with their block, taken out, drawn as port:// nodes'
+  text: |
+    version: 1
+    blocks:
+      ctl: { algorithm: Pid }
+      motor: { driver: Motor }
+    edges:
+      - ctl.cmd -> motor.cmd
+    ports:
+      inputs:
+        goal: { to: ctl.goal }
+      outputs:
+        torque: { from: motor.torque }
+  cases:
+  - ops:
+    - op: add_port
+      side: inputs
+      name: goal
+      end: motor.goal
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-    goal: { to: ctl.goal }\n+    goal: { to: [ctl.goal, motor.goal] }"
+- about: 'a sub-graph''s ports: exposed, fed to one more block, renamed with their block, taken out, drawn as port:// nodes'
+  text: |
+    version: 1
+    blocks:
+      ctl: { algorithm: Pid }
+      motor: { driver: Motor }
+    edges:
+      - ctl.cmd -> motor.cmd
+    ports:
+      inputs:
+        goal: { to: [ctl.goal, motor.goal] }
+      outputs:
+        torque: { from: motor.torque }
+  cases:
+  - ops:
+    - op: add_port
+      side: outputs
+      name: goal
+      end: ctl.x
+    error: the sub-graph has a port 'goal' already (inputs)
+  - ops:
+    - op: add_port
+      side: outputs
+      name: torque
+      end: ctl.x
+    error: the sub-graph has a port 'torque' already (outputs)
+  - ops:
+    - op: add_port
+      side: inputs
+      name: 2bad
+      end: ctl.x
+    error: '''2bad'' cannot be a port''s name: letters, digits and _, not starting with a digit'
+- about: 'a sub-graph''s probes: added from its view, kept through the file, renamed and taken out with their blocks'
+  text: |
+    version: 1
+    boxes:
+      subgraph:
+        blocks:
+          a: { algorithm: inc }
+          t: { tree: trees/t.tree.yaml }
+    edges: []
+  cases:
+  - ops:
+    - op: add_probe
+      probe: chain
+      entries:
+      - a.y
+      - t
+    changes: "--- \n+++ \n@@ -7,0 +8,2 @@\n+probes:\n+  chain: [a.y, t]"
+- about: 'a sub-graph''s probes: added from its view, kept through the file, renamed and taken out with their blocks'
+  text: |
+    version: 1
+    boxes:
+      subgraph:
+        blocks:
+          a: { algorithm: inc }
+          t: { tree: trees/t.tree.yaml }
+    edges: []
+    probes:
+      chain: [a.y, t]
+  cases:
+  - ops:
+    - op: add_probe
+      probe: chain
+      entries:
+      - a.y
+      - a.z
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-  chain: [a.y, t]\n+  chain: [a.y, t, a.z]"
+- about: 'a sub-graph''s probes: added from its view, kept through the file, renamed and taken out with their blocks'
+  text: |
+    version: 1
+    boxes:
+      subgraph:
+        blocks:
+          a: { algorithm: inc }
+          t: { tree: trees/t.tree.yaml }
+    edges: []
+    probes:
+      chain: [a.y, t, a.z]
+  cases:
+  - ops:
+    - op: add_probe
+      probe: last
+      entries:
+      - t
+    changes: "--- \n+++ \n@@ -9,0 +10 @@\n+  last: [t]"
+- about: 'a sub-graph''s probes: added from its view, kept through the file, renamed and taken out with their blocks'
+  text: |
+    version: 1
+    boxes:
+      subgraph:
+        blocks:
+          a: { algorithm: inc }
+          t: { tree: trees/t.tree.yaml }
+    edges: []
+    probes:
+      chain: [a.y, t, a.z]
+      last: [t]
+  cases:
+  - ops:
+    - op: add_probe
+      probe: a/b
+      entries:
+      - a.y
+    error: '''a/b'' cannot be a probe''s name: letters, digits and _, not starting with a digit'
+  - ops:
+    - op: rename
+      from: t
+      to: tracking
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-      t: { tree: trees/t.tree.yaml }\n+      tracking: { tree: trees/t.tree.yaml }\n@@ -9,2 +9,2 @@\n-  chain: [a.y, t, a.z]\n-  last: [t]\n+  chain: [a.y, tracking, a.z]\n+  last: [tracking]"
+- about: 'a sub-graph''s probes: added from its view, kept through the file, renamed and taken out with their blocks'
+  text: |
+    version: 1
+    boxes:
+      subgraph:
+        blocks:
+          a: { algorithm: inc }
+          tracking: { tree: trees/t.tree.yaml }
+    edges: []
+    probes:
+      chain: [a.y, tracking, a.z]
+      last: [tracking]
+  cases:
+  - ops:
+    - op: rename_probe
+      from: chain
+      to: all
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-  chain: [a.y, tracking, a.z]\n+  all: [a.y, tracking, a.z]"
+  - ops:
+    - op: rename_probe
+      from: chain
+      to: last
+    error: there is a probe 'last' already
+  - ops:
+    - op: drop_probe
+      probe: chain
+    changes: "--- \n+++ \n@@ -9 +8,0 @@\n-  chain: [a.y, tracking, a.z]"
+- about: 'a sub-graph''s probes: added from its view, kept through the file, renamed and taken out with their blocks'
+  text: |
+    version: 1
+    boxes:
+      subgraph:
+        blocks:
+          a: { algorithm: inc }
+          tracking: { tree: trees/t.tree.yaml }
+    edges: []
+    probes:
+      last: [tracking]
+  cases:
+  - ops:
+    - op: drop_probe
+      probe: last
+    changes: "--- \n+++ \n@@ -8,2 +8 @@\n-probes:\n-  last: [tracking]\n+probes: {}"
+- about: 'extracting blocks takes their comments to the file: on their lines and the lines right above them'
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          # the wheel loop, tuned on the bench
+          pid:
+            algorithm: Pid   # PI only
+            params: config://pid.yaml
+          y: { algorithm: Y }
+  cases:
+  - extract:
+      blocks:
+      - pid
+      instance: loop
+      ref: loop.subgraph.yaml
+      roles: {}
+    changes: "--- \n+++ \n@@ -5,4 +4,0 @@\n-      # the wheel loop, tuned on the bench\n-      pid:\n-        algorithm: Pid   # PI only\n-        params: config://pid.yaml\n@@ -9,0 +6 @@\n+      loop: { subgraph: loop.subgraph.yaml }"
+    file: |
+      version: 1
+      blocks:
+        # the wheel loop, tuned on the bench
+        pid: {
+          algorithm: Pid, # PI only
+          params: config://pid.yaml
+        }
+- about: 'a sub-graph file: its blocks are at its top, and its ports and probes go and are renamed with them'
+  text: |
+    # the drive loop
+    version: 1
+    blocks:
+      # the controller
+      ctl: { algorithm: Pid }
+      motor: { driver: Motor }   # the left one
+      nav: { tree: trees/nav.tree.yaml }
+
+    resources:
+      map: { type: Map }
+    edges:
+      - ctl.cmd -> motor.cmd
+    ports:
+      inputs:
+        goal: { to: [ctl.goal, nav.goal] }
+        speed: { to: motor.speed }
+      outputs:
+        torque: { from: motor.torque }   # Nm
+      sim:
+        wheel: { bind: motor.wheel }
+    probes:
+      chain: [ctl.cmd, motor.torque]
+      last: [motor.torque]
+  cases:
+  - subgraph: true
+    ops:
+    - op: add_block
+      name: odom
+      kind: algorithm
+      type: Odom
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+  odom: { algorithm: Odom }"
+  - subgraph: true
+    ops:
+    - op: add_block
+      name: odom
+      kind: algorithm
+      type: Odom
+      box: subgraph
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+  odom: { algorithm: Odom }"
+  - subgraph: true
+    ops:
+    - op: add_resource
+      name: r
+      type: x/Y
+    changes: "--- \n+++ \n@@ -10,0 +11 @@\n+  r: { type: x/Y }"
+  - subgraph: true
+    ops:
+    - op: remove
+      nodes:
+      - motor
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-  motor: { driver: Motor }   # the left one\n@@ -11,2 +10 @@\n-edges:\n-  - ctl.cmd -> motor.cmd\n+edges: []\n@@ -16,5 +14,2 @@\n-    speed: { to: motor.speed }\n-  outputs:\n-    torque: { from: motor.torque }   # Nm\n-  sim:\n-    wheel: { bind: motor.wheel }\n+  outputs: {}\n+  sim: {}\n@@ -22,2 +17 @@\n-  chain: [ctl.cmd, motor.torque]\n-  last: [motor.torque]\n+  chain: [ctl.cmd]"
+  - subgraph: true
+    ops:
+    - op: remove
+      nodes:
+      - ctl
+      - map
+    changes: "--- \n+++ \n@@ -4,2 +3,0 @@\n-  # the controller\n-  ctl: { algorithm: Pid }\n@@ -9,4 +7,2 @@\n-resources:\n-  map: { type: Map }\n-edges:\n-  - ctl.cmd -> motor.cmd\n+resources: {}\n+edges: []\n@@ -15 +11 @@\n-    goal: { to: [ctl.goal, nav.goal] }\n+    goal: { to: [nav.goal] }\n@@ -22 +18 @@\n-  chain: [ctl.cmd, motor.torque]\n+  chain: [motor.torque]"
+  - subgraph: true
+    ops:
+    - op: remove
+      nodes:
+      - port://goal
+    changes: "--- \n+++ \n@@ -15 +14,0 @@\n-    goal: { to: [ctl.goal, nav.goal] }"
+  - subgraph: true
+    ops:
+    - op: remove
+      edges:
+      - from: port://goal
+        to: nav.goal
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-    goal: { to: [ctl.goal, nav.goal] }\n+    goal: { to: [ctl.goal] }"
+  - subgraph: true
+    ops:
+    - op: remove
+      edges:
+      - from: motor.torque
+        to: port://torque
+    changes: "--- \n+++ \n@@ -17,2 +17 @@\n-  outputs:\n-    torque: { from: motor.torque }   # Nm\n+  outputs: {}"
+  - subgraph: true
+    ops:
+    - op: remove
+      edges:
+      - from: port://goal
+        to: ctl.goal
+      - from: ctl.cmd
+        to: motor.cmd
+      nodes:
+      - port://speed
+    changes: "--- \n+++ \n@@ -11,2 +11 @@\n-edges:\n-  - ctl.cmd -> motor.cmd\n+edges: []\n@@ -15,2 +14 @@\n-    goal: { to: [ctl.goal, nav.goal] }\n-    speed: { to: motor.speed }\n+    goal: { to: [nav.goal] }"
+  - subgraph: true
+    ops:
+    - op: rename
+      from: motor
+      to: wheel
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  motor: { driver: Motor }   # the left one\n+  wheel: { driver: Motor }   # the left one\n@@ -12 +12 @@\n-  - ctl.cmd -> motor.cmd\n+  - ctl.cmd -> wheel.cmd\n@@ -16 +16 @@\n-    speed: { to: motor.speed }\n+    speed: { to: wheel.speed }\n@@ -18 +18 @@\n-    torque: { from: motor.torque }   # Nm\n+    torque: { from: wheel.torque }   # Nm\n@@ -20 +20 @@\n-    wheel: { bind: motor.wheel }\n+    wheel: { bind: wheel.wheel }\n@@ -22,2 +22,2 @@\n-  chain: [ctl.cmd, motor.torque]\n-  last: [motor.torque]\n+  chain: [ctl.cmd, wheel.torque]\n+  last: [wheel.torque]"
+  - subgraph: true
+    ops:
+    - op: rename
+      from: ctl
+      to: pid
+    - op: rename
+      from: map
+      to: grid
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  ctl: { algorithm: Pid }\n+  pid: { algorithm: Pid }\n@@ -10 +10 @@\n-  map: { type: Map }\n+  grid: { type: Map }\n@@ -12 +12 @@\n-  - ctl.cmd -> motor.cmd\n+  - pid.cmd -> motor.cmd\n@@ -15 +15 @@\n-    goal: { to: [ctl.goal, nav.goal] }\n+    goal: { to: [pid.goal, nav.goal] }\n@@ -22 +22 @@\n-  chain: [ctl.cmd, motor.torque]\n+  chain: [pid.cmd, motor.torque]"
+  - subgraph: true
+    ops:
+    - op: connect
+      from: port://speed
+      to: nav.speed
+    changes: "--- \n+++ \n@@ -16 +16 @@\n-    speed: { to: motor.speed }\n+    speed: { to: [motor.speed, nav.speed] }"
+  - subgraph: true
+    ops:
+    - op: connect
+      from: port://goal
+      to: nav.goal
+    changes: ''
+  - subgraph: true
+    ops:
+    - op: connect
+      from: nav.speed
+      to: port://speed
+    error: 'port ''speed'' is one of the sub-graph''s inputs: it feeds blocks, nothing feeds it'
+  - subgraph: true
+    ops:
+    - op: connect
+      from: port://torque
+      to: nav.x
+    error: 'port ''torque'' is one of the sub-graph''s outputs: it takes data out of a block, it does not give any'
+  - subgraph: true
+    ops:
+    - op: connect
+      from: nav.x
+      to: port://torque
+    error: 'an output port names one inner port: ''torque'' has one already'
+  - subgraph: true
+    ops:
+    - op: connect
+      from: port://nope
+      to: nav.x
+    error: the sub-graph has no port 'nope'
+  - subgraph: true
+    ops:
+    - op: add_port
+      side: calls
+      name: reset
+      end: nav.reset
+    changes: "--- \n+++ \n@@ -20,0 +21,2 @@\n+  calls:\n+    reset: { from: nav.reset }"
+  - subgraph: true
+    ops:
+    - op: add_port
+      side: inputs
+      name: torque
+      end: nav.reset
+    error: the sub-graph has a port 'torque' already (outputs)
+  - subgraph: true
+    ops:
+    - op: add_port
+      side: sideways
+      name: x
+      end: nav.reset
+    error: a sub-graph has no 'sideways' ports
+  - subgraph: true
+    ops:
+    - op: add_probe
+      probe: more
+      entries:
+      - nav
+      - ctl.cmd
+    changes: "--- \n+++ \n@@ -23,0 +24 @@\n+  more: [nav, ctl.cmd]"
+  - subgraph: true
+    ops:
+    - op: drop_probe
+      probe: chain
+      entry: ctl.cmd
+    changes: "--- \n+++ \n@@ -22 +22 @@\n-  chain: [ctl.cmd, motor.torque]\n+  chain: [motor.torque]"
+  - subgraph: true
+    ops:
+    - op: drop_probe
+      probe: last
+      entry: motor.torque
+    changes: "--- \n+++ \n@@ -23 +22,0 @@\n-  last: [motor.torque]"
+  - subgraph: true
+    ops:
+    - op: drop_probe
+      probe: nope
+    error: there is no probe 'nope'
+  - subgraph: true
+    ops:
+    - op: add_box
+      name: other
+    error: 'a sub-graph runs in the one box that places it: ''other:'' cannot be added'
+  - subgraph: true
+    ops:
+    - op: set_box
+      box: subgraph
+      key: workers
+      value: '3'
+    error: 'a sub-graph''s box has only blocks and resources: ''workers: 3'' cannot be in it'
+  - subgraph: true
+    extract:
+      blocks:
+      - ctl
+      instance: loop
+      ref: subgraphs/loop.subgraph.yaml
+    error: 'port ''goal'' of this sub-graph is ''ctl.goal'': take the port off, or leave ''ctl'' here'
+- about: a sub-graph file with nothing in it yet
+  text: |
+    version: 1
+  cases:
+  - subgraph: true
+    ops:
+    - op: add_block
+      name: a
+      kind: algorithm
+      type: x
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+blocks:\n+  a: { algorithm: x }"
+  - subgraph: true
+    ops: []
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+blocks: {}"
+- about: blocks of a sub-graph go a level down when none of its ports names them
+  text: |
+    # the drive loop
+    version: 1
+    blocks:
+      # the controller
+      ctl: { algorithm: Pid }
+      motor: { driver: Motor }   # the left one
+      nav: { tree: trees/nav.tree.yaml }
+
+    resources:
+      map: { type: Map }
+    edges:
+      - ctl.cmd -> motor.cmd
+  cases:
+  - subgraph: true
+    extract:
+      blocks:
+      - ctl
+      instance: loop
+      ref: subgraphs/loop.subgraph.yaml
+    changes: "--- \n+++ \n@@ -4,2 +3,0 @@\n-  # the controller\n-  ctl: { algorithm: Pid }\n@@ -7,0 +6 @@\n+  loop: { subgraph: subgraphs/loop.subgraph.yaml }\n@@ -12 +11 @@\n-  - ctl.cmd -> motor.cmd\n+  - loop.cmd -> motor.cmd"
+    file: |
+      version: 1
+      blocks:
+        # the controller
+        ctl: { algorithm: Pid }
+      ports:
+        outputs:
+          cmd: { from: ctl.cmd }
+- about: 'a probe of a sub-graph names a block: it cannot go a level down'
+  text: |
+    # the drive loop
+    version: 1
+    blocks:
+      # the controller
+      ctl: { algorithm: Pid }
+      motor: { driver: Motor }   # the left one
+      nav: { tree: trees/nav.tree.yaml }
+
+    resources:
+      map: { type: Map }
+    edges:
+      - ctl.cmd -> motor.cmd
+    probes: { p: [ctl] }
+  cases:
+  - subgraph: true
+    extract:
+      blocks:
+      - ctl
+      instance: loop
+      ref: subgraphs/loop.subgraph.yaml
+    error: 'a probe of this sub-graph has ''ctl'': take it out, or leave ''ctl'' here'
+- about: what is moved leaves its group, and a group with none left goes
+  text: |
+    version: 1
+    boxes:
+      a:
+        blocks:
+          x: { algorithm: p }
+          y: { algorithm: q }
+      b:
+        blocks: {}
+    groups:
+      both: { period: 2ms, blocks: [x, y] }   # the loop
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      box: b
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-      x: { algorithm: p }\n@@ -8 +7,2 @@\n-    blocks: {}\n+    blocks:\n+      x: { algorithm: p }\n@@ -10 +10 @@\n-  both: { period: 2ms, blocks: [x, y] }   # the loop\n+  both: { period: 2ms, blocks: [y] }   # the loop"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      - y
+      box: b
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+    blocks: {}\n+  b:\n@@ -7,4 +9 @@\n-  b:\n-    blocks: {}\n-groups:\n-  both: { period: 2ms, blocks: [x, y] }   # the loop\n+groups: {}"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      box: a
+    changes: ''
+  - ops:
+    - op: move_to_box
+      nodes:
+      - x
+      box: c
+    error: there is no box 'c' in this file
+  - ops:
+    - op: move_to_box
+      nodes:
+      - z
+      box: b
+    error: there is no 'z' in this file
+  - ops:
+    - op: add_group
+      name: more
+      blocks:
+      - x
+      period: 1ms
+      jitter_warn: 5%
+      rt_priority: 80
+      cpu: 3
+    changes: "--- \n+++ \n@@ -10,0 +11 @@\n+  more: { period: 1ms, blocks: [x], jitter_warn: 5%, rt_priority: 80, cpu: 3 }"
+  - ops:
+    - op: set_group
+      group: nope
+      key: period
+      value: 1ms
+    error: there is no group 'nope' written as a map in this file
+- about: Windows line ends stay, and new lines have them
+  text: "version: 1\r\nboxes:\r\n  main:\r\n    blocks:\r\n      a: { algorithm: x }   # one\r\nedges: []\r\n"
+  cases:
+  - ops:
+    - op: add_block
+      name: b
+      kind: driver
+      type: y
+    - op: connect
+      from: b.o
+      to: a.i
+    changes: "--- \n+++ \n@@ -6 +6,3 @@\n-edges: []\r\n+      b: { driver: y }\r\n+edges:\r\n+  - b.o -> a.i\r"
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    changes: "--- \n+++ \n@@ -4,2 +4 @@\n-    blocks:\r\n-      a: { algorithm: x }   # one\r\n+    blocks: {}\r"
+  - ops:
+    - op: set_queue
+      block: a
+      port: i
+      depth: 4
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      a: { algorithm: x }   # one\r\n+      a: { algorithm: x, queue: { i: { depth: 4, policy: drop_newest } } }   # one\r"
+- about: a resource says its type, or the file it opens
+  text: |
+    version: 1
+    boxes:
+      main: { blocks: {} }
+  cases:
+  - ops:
+    - op: add_resource
+      name: map
+      type: nav/Grid
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  main: { blocks: {} }\n+  main: { blocks: {}, resources: { map: { type: nav/Grid } } }"
+  - ops:
+    - op: add_resource
+      name: site
+      box: main
+      plugin: 'data://maps/the site #2.db'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  main: { blocks: {} }\n+  main: { blocks: {}, resources: { site: { plugin: \"data://maps/the site #2.db\" } } }"
+  - ops:
+    - op: add_resource
+      name: both
+      type: nav/Grid
+      plugin: data://x
+    error: 'a resource has a type or a plugin: give one of them'
+  - ops:
+    - op: add_resource
+      name: neither
+    error: 'a resource has a type or a plugin: give one of them'
+  - ops:
+    - op: add_resource
+      name: site
+      box: nope
+      type: nav/Grid
+    error: there is no box 'nope' in this file
+  - ops:
+    - op: add_resource
+      name: site
+      box: aux
+      new_box: true
+      type: nav/Grid
+    changes: "--- \n+++ \n@@ -3,0 +4,3 @@\n+  aux:\n+    resources:\n+      site: { type: nav/Grid }"
+- about: 'a text under | or >- ends on its last line: what is under it is not touched'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks:
+          a:
+            algorithm: >-   # the filter
+              pkg/Filter
+            description: |
+              one: # not a comment
+
+              two
+
+          b: { algorithm: y }   # b's
+          c:
+            algorithm: z
+            description: |+   # with its blank line
+              kept
+
+          # d's
+          d:
+            algorithm: z
+            description: >-
+              the last
+      aux:
+        blocks: {}
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    changes: "--- \n+++ \n@@ -5,7 +4,0 @@\n-      a:\n-        algorithm: >-   # the filter\n-          pkg/Filter\n-        description: |\n-          one: # not a comment\n-\n-          two"
+  - ops:
+    - op: remove
+      nodes:
+      - c
+    changes: "--- \n+++ \n@@ -14,5 +13,0 @@\n-      c:\n-        algorithm: z\n-        description: |+   # with its blank line\n-          kept\n-"
+  - ops:
+    - op: remove
+      nodes:
+      - d
+    changes: "--- \n+++ \n@@ -19,5 +18,0 @@\n-      # d's\n-      d:\n-        algorithm: z\n-        description: >-\n-          the last"
+  - ops:
+    - op: move_to_box
+      nodes:
+      - a
+      - c
+      box: aux
+    changes: "--- \n+++ \n@@ -3,0 +4,9 @@\n+    blocks:\n+\n+      b: { algorithm: y }   # b's\n+      # d's\n+      d:\n+        algorithm: z\n+        description: >-\n+          the last\n+  aux:\n@@ -12,2 +20,0 @@\n-\n-      b: { algorithm: y }   # b's\n@@ -19,7 +25,0 @@\n-      # d's\n-      d:\n-        algorithm: z\n-        description: >-\n-          the last\n-  aux:\n-    blocks: {}"
+  - ops:
+    - op: set_on_error
+      block: a
+      value: stop_box
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+        on_error: stop_box"
+  - ops:
+    - op: set_on_error
+      block: d
+      value: stop_box
+    changes: "--- \n+++ \n@@ -23,0 +24 @@\n+        on_error: stop_box"
+  - ops:
+    - op: replace_block
+      block: a
+      kind: driver
+      type: Camera
+    changes: "--- \n+++ \n@@ -6,2 +6 @@\n-        algorithm: >-   # the filter\n-          pkg/Filter\n+        driver: Camera # the filter"
+  - ops:
+    - op: add_block
+      name: e
+      kind: algorithm
+      type: q
+    changes: "--- \n+++ \n@@ -23,0 +24 @@\n+      e: { algorithm: q }"
+  - ops:
+    - op: rename
+      from: d
+      to: last
+    changes: "--- \n+++ \n@@ -20 +20 @@\n-      d:\n+      last:"
+- about: 'texts under >- in the edges, the ports and the taps: replaced, added to and renamed'
+  text: |
+    blocks: { a: { algorithm: x }, b: { algorithm: y } }
+    edges:
+      - >-   # a's line
+        a.o -> [b.i, b.j]
+      - b.k -> a.in
+    taps:
+      - output: >-   # a's tap
+          a.o
+        record: true
+    ports:
+      inputs:
+        cmd:
+          to: >-   # a's port
+            a.cmd
+  cases:
+  - ops:
+    - op: remove
+      edges:
+      - from: a.o
+        to: b.j
+    subgraph: true
+    changes: "--- \n+++ \n@@ -3,2 +3 @@\n-  - >-   # a's line\n-    a.o -> [b.i, b.j]\n+  - \"a.o -> [b.i]\" # a's line"
+  - ops:
+    - op: remove
+      edges:
+      - from: a.o
+        to: b.i
+      - from: a.o
+        to: b.j
+    subgraph: true
+    changes: "--- \n+++ \n@@ -3,2 +2,0 @@\n-  - >-   # a's line\n-    a.o -> [b.i, b.j]"
+  - ops:
+    - op: rename
+      from: a
+      to: first
+    subgraph: true
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-blocks: { a: { algorithm: x }, b: { algorithm: y } }\n+blocks: { first: { algorithm: x }, b: { algorithm: y } }\n@@ -4,2 +4,2 @@\n-    a.o -> [b.i, b.j]\n-  - b.k -> a.in\n+    first.o -> [b.i, b.j]\n+  - b.k -> first.in\n@@ -8 +8 @@\n-      a.o\n+      first.o\n@@ -13,2 +13 @@\n-      to: >-   # a's port\n-        a.cmd\n+      to: first.cmd # a's port"
+  - ops:
+    - op: add_port
+      side: inputs
+      name: cmd
+      end: b.cmd
+    subgraph: true
+    changes: "--- \n+++ \n@@ -13,2 +13 @@\n-      to: >-   # a's port\n-        a.cmd\n+      to: [a.cmd, b.cmd] # a's port"
+  - ops:
+    - op: remove
+      nodes:
+      - b
+    subgraph: true
+    changes: "--- \n+++ \n@@ -1,5 +1,2 @@\n-blocks: { a: { algorithm: x }, b: { algorithm: y } }\n-edges:\n-  - >-   # a's line\n-    a.o -> [b.i, b.j]\n-  - b.k -> a.in\n+blocks: { a: { algorithm: x } }\n+edges: []"
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    subgraph: true
+    changes: "--- \n+++ \n@@ -1,9 +1,3 @@\n-blocks: { a: { algorithm: x }, b: { algorithm: y } }\n-edges:\n-  - >-   # a's line\n-    a.o -> [b.i, b.j]\n-  - b.k -> a.in\n-taps:\n-  - output: >-   # a's tap\n-      a.o\n-    record: true\n+blocks: { b: { algorithm: y } }\n+edges: []\n+taps: []\n@@ -11,4 +5 @@\n-  inputs:\n-    cmd:\n-      to: >-   # a's port\n-        a.cmd\n+  inputs: {}"
+- about: 'the lines above an edge or a tap stay when it goes, and the dash when its first key does'
+  text: |
+    version: 1
+    boxes:
+      main:
+        blocks: { a: { algorithm: x }, b: { algorithm: y } }
+    edges:
+      # why a feeds b
+      - qos: { depth: 4 }   # enough
+        # the way
+        from: a.o
+        to: b.i
+
+      # about the two below
+
+      # the first
+      - qos: { depth: 4 }
+        from: a.o
+        to: b.j
+      # the second
+      - a.p -> b.k   # k
+    taps:
+      # for the plot
+      - record: true
+        output: a.o
+        publish: true
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.i
+      depth: null
+    changes: "--- \n+++ \n@@ -7,2 +7 @@\n-  - qos: { depth: 4 }   # enough\n-    # the way\n+  - # the way"
+  - ops:
+    - op: set_edge_qos
+      from: a.o
+      to: b.j
+      depth: null
+    changes: "--- \n+++ \n@@ -15,2 +15 @@\n-  - qos: { depth: 4 }\n-    from: a.o\n+  - from: a.o"
+  - ops:
+    - op: set_tap
+      kind: output
+      ref: a.o
+      switch: record
+      'on': false
+    changes: "--- \n+++ \n@@ -22,2 +22 @@\n-  - record: true\n-    output: a.o\n+  - output: a.o"
+  - ops:
+    - op: remove
+      edges:
+      - from: a.o
+        to: b.i
+    changes: "--- \n+++ \n@@ -7,4 +6,0 @@\n-  - qos: { depth: 4 }   # enough\n-    # the way\n-    from: a.o\n-    to: b.i"
+  - ops:
+    - op: remove
+      edges:
+      - from: a.p
+        to: b.k
+    changes: "--- \n+++ \n@@ -19 +18,0 @@\n-  - a.p -> b.k   # k"
+  - ops:
+    - op: remove
+      nodes:
+      - a
+    changes: "--- \n+++ \n@@ -4,2 +4,2 @@\n-    blocks: { a: { algorithm: x }, b: { algorithm: y } }\n-edges:\n+    blocks: { b: { algorithm: y } }\n+edges: []\n@@ -7,4 +6,0 @@\n-  - qos: { depth: 4 }   # enough\n-    # the way\n-    from: a.o\n-    to: b.i\n@@ -15,3 +10,0 @@\n-  - qos: { depth: 4 }\n-    from: a.o\n-    to: b.j\n@@ -19,2 +12 @@\n-  - a.p -> b.k   # k\n-taps:\n+taps: []\n@@ -22,3 +13,0 @@\n-  - record: true\n-    output: a.o\n-    publish: true"

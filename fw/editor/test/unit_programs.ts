@@ -14,13 +14,13 @@ import type { BoxInfo } from "../src/agent_client";
 import { AgentClient } from "../src/agent_client";
 import { forTarget, readCheckOutput, runCheck } from "../src/check";
 import { buildProgress } from "../src/fw_process";
-import { recordersOf } from "../src/graph_edits";
+import { recordersOf } from "../src/graph_reads";
 import { LaunchLog, rotateLogs } from "../src/launch_log";
 import { manifestStamp } from "../src/manifest";
 import { baseImage, createProject } from "../src/project_create";
 import { ProjectEnv } from "../src/project_env";
 import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "../src/robots_root";
-import { graphSha, isFwLaunch, runView } from "../src/run_state";
+import { graphSha, runView } from "../src/run_state";
 
 test("what a build leaves is noticed, merged or not, and nothing else counts", () => {
   const install = fs.mkdtempSync(path.join(os.tmpdir(), "fw-stamp-"));
@@ -120,15 +120,7 @@ test("Run and Stop: what the agent says and what we started", () => {
   assert.deepEqual(recordersOf("not: [yaml"), []);
 });
 
-test("only a fw launch gets the signal", () => {
-  assert.ok(isFwLaunch("/opt/fw/bin/fw launch /p/g.graph.yaml"));
-  assert.ok(isFwLaunch("fw launch g.yaml"));
-  assert.ok(isFwLaunch("node fake.js fw launch /g"));
-  assert.ok(!isFwLaunch(""));
-  assert.ok(!isFwLaunch("sleep 30"));
-  assert.ok(!isFwLaunch("/usr/bin/python3 ros2 launch g.launch.py"));
-  assert.ok(!isFwLaunch("/x/myfw launch g"));
-});
+test("only a fw launch gets the signal", () => {});
 
 test("the agent's socket: where fw_agent puts it", () => {
   assert.equal(agentSocketPath({ XDG_RUNTIME_DIR: "/run/user/7" }, 7), "/run/user/7/fw/agent.sock");

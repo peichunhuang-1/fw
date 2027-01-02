@@ -9,7 +9,7 @@
 | 圖無法啟動 | `fw check <圖>` 的輸出，或 `fw launch` 開頭的錯誤 |
 | 找不到 block | 是否已重新建置並 `source install/setup.bash`；以 `fw manifest` 列出所有已知的 block |
 | block 沒有被呼叫 | [handler 一直不執行](#handler-一直不執行) |
-| 資料變少 | [資料變少](#資料變少) |
+| 資料變少 | `fw stats` 的 lost 與 dropped；[資料變少](#資料變少) |
 | 內部的值不正確 | [數值看起來不對](#數值看起來不對) |
 | SCHED_FIFO 或 "late" 的警告 | [即時排程的警告](#即時排程的警告) |
 | 健康狀態異常 | `ros2 topic echo /diagnostics` |
@@ -18,7 +18,7 @@
 | job 不結束 | 是否有 driver 未呼叫 `ctx.eos()`，或圖上接有 ROS 輸入 |
 | Ctrl-C 後很久才停止 | driver 是否阻塞於沒有逾時的讀取 |
 | 畫布上顯示「Box … did not start」或「ended with exit code …」 | 冒號後面就是那個框的錯誤；其他框會繼續跑，但收不到它的資料，lockstep 時世界每一步也都在等它。修正後按 Stop 再重新 Run |
-| 行程消失 | 結束碼、崩潰紀錄、gdb（見下） |
+| 行程消失 | `fw crashes`、結束碼、崩潰紀錄、gdb（見下） |
 | 樹沒有輸出 | 葉節點必要的輸入是否一直沒有值；統計中的 `missing_input` |
 | 樹的根節點停在 RUNNING | 是否有新的資料引發 tick（[樹檔](../concepts/behavior-tree.md#樹檔)） |
 | 圖、樹或錄製檔的分頁一直停在「Loading…」，或說畫不出來（could not be drawn） | 關掉分頁再打開，或按 **Draw again**；檔案沒有被改動。如果又發生，Output 面板有錯誤內容：`fw` 頻道，錄製檔則是 `fw viewer` 頻道 |
@@ -51,7 +51,7 @@
 
 ## 數值看起來不對
 
-1. 對輸出開 tap。在 block 的詳情面板中勾選該輸出 tap 的 **publish**，然後讀取：`ros2 topic echo /fw/tap/<框>/<block>/<埠>`（[tap](../concepts/recording.md#tap)）。
+1. 對輸出開 tap。在 block 的詳情面板中勾選該輸出 tap 的 **publish**，或執行 `fw tap --output <block>.<埠> --publish on`，然後讀取：`ros2 topic echo /fw/tap/<框>/<block>/<埠>`（[tap](../concepts/recording.md#tap)）。
 2. 要看隨時間的變化，改勾 **record**（框要有 `tap_record: true`；開關會自動寫上）。之後每次執行會在 `out/runs/` 留下錄製檔：以 fw viewer 開啟並畫出該埠（[fw viewer](../concepts/recording.md#fw-viewer)）。
 3. 在 block 裡 `printf` 並 `fflush(stdout)`；輸出在執行的紀錄檔裡（見下方）。
 

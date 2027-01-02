@@ -1,0 +1,2874 @@
+# What fw tree edit makes of a tree file, for check_fw_tree.py. about: what the cases are for; text: the file; each case
+# is its operations and the lines that change, as a diff without context, or the error. The blocks and the trees that
+# the files name are made in check_fw_tree.py. Written by check_fw_tree.py --update: read what it changes.
+- about: a node goes in at its place, named after its kind
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }   # aligned
+    root:
+      Sequence:
+        name: main
+        children:
+          - AlwaysSuccess: {}
+          - Inverter:
+              child: { AlwaysFailure: {} }
+          - MoveTo: { goal: "{goal}" }   # keep me
+    # the end
+  cases:
+  - ops:
+    - op: add_node
+      kind: Fallback
+      parent: main
+      index: 1
+    changes: "--- \n+++ \n@@ -8,0 +9 @@\n+      - Fallback: { name: Fallback }"
+  - ops:
+    - op: add_node
+      kind: Fallback
+      parent: .
+      index: 0
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+      - Fallback: { name: Fallback }"
+  - ops:
+    - op: add_node
+      kind: AlwaysSuccess
+      parent: main
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+      - AlwaysSuccess: { name: AlwaysSuccess_2 }"
+  - ops:
+    - op: add_node
+      kind: AlwaysSuccess
+      parent: main
+      index: 99
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+      - AlwaysSuccess: { name: AlwaysSuccess_2 }"
+  - ops:
+    - op: add_node
+      kind: MoveTo
+      name: go
+      parent: main
+      index: 3
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+      - MoveTo: { name: go }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: trees/dock.tree.yaml
+      parent: main
+      name: dock
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+      - SubTree: { name: dock, tree: trees/dock.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: pkg://nav/dock.tree.yaml
+      parent: main
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+      - SubTree: { name: SubTree, tree: pkg://nav/dock.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: Sequence
+      parent: main
+      index: 0
+    - op: add_node
+      kind: MoveTo
+      parent: Sequence
+    - op: add_node
+      kind: Inverter
+      parent: '0'
+      index: 0
+    - op: add_node
+      kind: MoveTo
+      parent: '0.0'
+    changes: "--- \n+++ \n@@ -7,0 +8,8 @@\n+      - Sequence:\n+          name: Sequence\n+          children:\n+            - Inverter:\n+                name: Inverter_2\n+                child:\n+                  MoveTo: { name: MoveTo_3 }\n+            - MoveTo: { name: MoveTo_2 }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1.0'
+    - op: add_node
+      kind: Sleep
+      parent: Inverter
+    changes: "--- \n+++ \n@@ -10 +10,2 @@\n-          child: { AlwaysFailure: {} }\n+          child:\n+            Sleep: { name: Sleep }"
+- about: where a node cannot go, and what is no node
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }   # aligned
+    root:
+      Sequence:
+        name: main
+        children:
+          - AlwaysSuccess: {}
+          - Inverter:
+              child: { AlwaysFailure: {} }
+          - MoveTo: { goal: "{goal}" }   # keep me
+    # the end
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sleep
+      parent: AlwaysSuccess
+    error: 'AlwaysSuccess is a leaf: it has no children'
+  - ops:
+    - op: add_node
+      kind: Sleep
+      parent: Inverter
+    error: Inverter is a decorator and already has its child
+  - ops:
+    - op: add_node
+      kind: Sleep
+      parent: MoveTo
+    error: 'MoveTo is a leaf: it has no children'
+  - ops:
+    - op: add_node
+      kind: Sleep
+      parent: nobody
+    error: there is no node 'nobody' in this tree
+  - ops:
+    - op: add_node
+      kind: Sleep
+      parent: '7'
+    error: there is no node '7' in this tree
+  - ops:
+    - op: add_node
+      kind: Sleep
+      parent: 1.0.0
+    error: there is no node '1.0.0' in this tree
+  - ops:
+    - op: add_node
+      kind: Sleep
+    error: 'the tree has its root: put the node in a control or decorator node'
+  - ops:
+    - op: add_node
+      kind: a-b
+      parent: main
+    error: '''a-b'' cannot be a node''s kind: letters, digits and _'
+  - ops:
+    - op: add_node
+      kind: Sleep
+      name: 2x
+      parent: main
+    error: '''2x'' is not a node name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: add_node
+      kind: SubTree
+      parent: main
+    error: 'a SubTree needs ''tree'': the file it runs'
+  - ops:
+    - op: add_node
+      kind: Sleep
+      tree: a.tree.yaml
+      parent: main
+    error: 'only a SubTree runs a tree: Sleep takes no ''tree'''
+- about: removing takes a node's lines and its children
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }   # aligned
+    root:
+      Sequence:
+        name: main
+        children:
+          - AlwaysSuccess: {}
+          - Inverter:
+              child: { AlwaysFailure: {} }
+          - MoveTo: { goal: "{goal}" }   # keep me
+    # the end
+  cases:
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - Inverter
+    changes: "--- \n+++ \n@@ -9,2 +8,0 @@\n-      - Inverter:\n-          child: { AlwaysFailure: {} }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - AlwaysFailure
+      - '1'
+    changes: "--- \n+++ \n@@ -9,2 +8,0 @@\n-      - Inverter:\n-          child: { AlwaysFailure: {} }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1.0'
+    changes: "--- \n+++ \n@@ -10 +9,0 @@\n-          child: { AlwaysFailure: {} }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '0'
+      - '2'
+    changes: "--- \n+++ \n@@ -8 +7,0 @@\n-      - AlwaysSuccess: {}\n@@ -11 +9,0 @@\n-      - MoveTo: { goal: \"{goal}\" }   # keep me"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '0'
+      - '1'
+      - '2'
+    changes: "--- \n+++ \n@@ -8,4 +7,0 @@\n-      - AlwaysSuccess: {}\n-      - Inverter:\n-          child: { AlwaysFailure: {} }\n-      - MoveTo: { goal: \"{goal}\" }   # keep me"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: "--- \n+++ \n@@ -4,8 +3,0 @@\n-root:\n-  Sequence:\n-    name: main\n-    children:\n-      - AlwaysSuccess: {}\n-      - Inverter:\n-          child: { AlwaysFailure: {} }\n-      - MoveTo: { goal: \"{goal}\" }   # keep me"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - main
+      - MoveTo
+    changes: "--- \n+++ \n@@ -4,8 +3,0 @@\n-root:\n-  Sequence:\n-    name: main\n-    children:\n-      - AlwaysSuccess: {}\n-      - Inverter:\n-          child: { AlwaysFailure: {} }\n-      - MoveTo: { goal: \"{goal}\" }   # keep me"
+  - ops:
+    - op: remove_nodes
+      nodes: []
+    changes: ''
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - AlwaysSuccess
+      - nobody
+    error: there is no node 'nobody' in this tree
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '3'
+    error: there is no node '3' in this tree
+- about: moving keeps a node's text, in its list and to another parent
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }   # aligned
+    root:
+      Sequence:
+        name: main
+        children:
+          - AlwaysSuccess: {}
+          - Inverter:
+              child: { AlwaysFailure: {} }
+          - MoveTo: { goal: "{goal}" }   # keep me
+    # the end
+  cases:
+  - ops:
+    - op: move_node
+      node: AlwaysSuccess
+      parent: main
+      index: 3
+    changes: "--- \n+++ \n@@ -8 +7,0 @@\n-      - AlwaysSuccess: {}\n@@ -11,0 +11 @@\n+      - AlwaysSuccess: {}"
+  - ops:
+    - op: move_node
+      node: AlwaysSuccess
+      parent: main
+    changes: "--- \n+++ \n@@ -8 +7,0 @@\n-      - AlwaysSuccess: {}\n@@ -11,0 +11 @@\n+      - AlwaysSuccess: {}"
+  - ops:
+    - op: move_node
+      node: AlwaysSuccess
+      parent: main
+      index: 2
+    changes: "--- \n+++ \n@@ -8 +7,0 @@\n-      - AlwaysSuccess: {}\n@@ -10,0 +10 @@\n+      - AlwaysSuccess: {}"
+  - ops:
+    - op: move_node
+      node: MoveTo
+      parent: main
+      index: 0
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+      - MoveTo: { goal: \"{goal}\" }   # keep me\n@@ -11 +11,0 @@\n-      - MoveTo: { goal: \"{goal}\" }   # keep me"
+  - ops:
+    - op: move_node
+      node: AlwaysFailure
+      parent: .
+      index: 0
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+      - { AlwaysFailure: {} }\n@@ -10 +10,0 @@\n-          child: { AlwaysFailure: {} }"
+  - ops:
+    - op: move_node
+      node: '0'
+      parent: .
+      index: 1
+    changes: ''
+  - ops:
+    - op: move_node
+      node: '0'
+      parent: .
+      index: 0
+    changes: ''
+  - ops:
+    - op: move_node
+      node: Inverter
+      parent: Inverter
+    error: a node cannot go inside itself
+  - ops:
+    - op: move_node
+      node: main
+      parent: Inverter
+    error: the root stays the root
+  - ops:
+    - op: move_node
+      node: Inverter
+      parent: AlwaysFailure
+    error: a node cannot go inside itself
+  - ops:
+    - op: move_node
+      node: MoveTo
+      parent: Inverter
+    error: Inverter is a decorator and already has its child
+  - ops:
+    - op: move_node
+      node: MoveTo
+      parent: AlwaysSuccess
+    error: 'AlwaysSuccess is a leaf: it has no children'
+  - ops:
+    - op: move_node
+      node: nobody
+      parent: main
+    error: there is no node 'nobody' in this tree
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1.0'
+    - op: move_node
+      node: MoveTo
+      parent: Inverter
+    changes: "--- \n+++ \n@@ -10,2 +10,2 @@\n-          child: { AlwaysFailure: {} }\n-      - MoveTo: { goal: \"{goal}\" }   # keep me\n+          child:\n+            MoveTo: { goal: \"{goal}\" }   # keep me"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1.0'
+    - op: move_node
+      node: '0'
+      parent: '1'
+    changes: "--- \n+++ \n@@ -8 +7,0 @@\n-      - AlwaysSuccess: {}\n@@ -10 +9,2 @@\n-          child: { AlwaysFailure: {} }\n+          child:\n+            AlwaysSuccess: {}"
+- about: lines and their comments move with a node, at the depth of where it goes
+  text: |
+    version: 1
+    root:
+      Sequence:
+        children:
+          # turns it round
+          - Inverter:
+          # tries them
+          # in turn
+          - Fallback:   # the tries
+              # the list
+              children:
+                # the first
+                - A: {}
+
+                - B:   # the second
+                    x: 1
+                    # of B
+                    y: 2
+          - Parallel:
+              children:
+              - C: { z: 1 }
+              - D: {}
+  cases:
+  - ops:
+    - op: move_node
+      node: Fallback
+      parent: Inverter
+    changes: "--- \n+++ \n@@ -7,7 +7,8 @@\n-      # tries them\n-      # in turn\n-      - Fallback:   # the tries\n-          # the list\n-          children:\n-            # the first\n-            - A: {}\n+          child:\n+            # tries them\n+            # in turn\n+            Fallback:   # the tries\n+              # the list\n+              children:\n+                # the first\n+                - A: {}\n@@ -15,4 +16,4 @@\n-            - B:   # the second\n-                x: 1\n-                # of B\n-                y: 2\n+                - B:   # the second\n+                    x: 1\n+                    # of B\n+                    y: 2"
+  - ops:
+    - op: move_node
+      node: Inverter
+      parent: Fallback
+      index: 1
+    changes: "--- \n+++ \n@@ -5,2 +4,0 @@\n-      # turns it round\n-      - Inverter:\n@@ -14,0 +13,2 @@\n+            # turns it round\n+            - Inverter:"
+  - ops:
+    - op: move_node
+      node: B
+      parent: Parallel
+      index: 0
+    changes: "--- \n+++ \n@@ -15,4 +14,0 @@\n-            - B:   # the second\n-                x: 1\n-                # of B\n-                y: 2\n@@ -20,0 +17,4 @@\n+          - B:   # the second\n+              x: 1\n+              # of B\n+              y: 2"
+  - ops:
+    - op: move_node
+      node: C
+      parent: Fallback
+      index: 2
+    changes: "--- \n+++ \n@@ -18,0 +19 @@\n+            - C: { z: 1 }\n@@ -21 +21,0 @@\n-          - C: { z: 1 }"
+  - ops:
+    - op: move_node
+      node: B
+      parent: Sequence
+      index: 0
+    changes: "--- \n+++ \n@@ -4,0 +5,4 @@\n+      - B:   # the second\n+          x: 1\n+          # of B\n+          y: 2\n@@ -15,4 +18,0 @@\n-            - B:   # the second\n-                x: 1\n-                # of B\n-                y: 2"
+  - ops:
+    - op: move_node
+      node: '2'
+      parent: '1'
+      index: 0
+    changes: "--- \n+++ \n@@ -11,0 +12,4 @@\n+            - Parallel:\n+                children:\n+                - C: { z: 1 }\n+                - D: {}\n@@ -19,4 +22,0 @@\n-      - Parallel:\n-          children:\n-          - C: { z: 1 }\n-          - D: {}"
+  - ops:
+    - op: move_node
+      node: '0'
+      parent: '2'
+      index: 1
+    changes: "--- \n+++ \n@@ -5,2 +4,0 @@\n-      # turns it round\n-      - Inverter:\n@@ -21,0 +20,2 @@\n+          # turns it round\n+          - Inverter:"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - B
+    changes: "--- \n+++ \n@@ -15,4 +14,0 @@\n-            - B:   # the second\n-                x: 1\n-                # of B\n-                y: 2"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - C
+      - D
+    changes: "--- \n+++ \n@@ -21,2 +20,0 @@\n-          - C: { z: 1 }\n-          - D: {}"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    changes: "--- \n+++ \n@@ -12,2 +11,0 @@\n-            # the first\n-            - A: {}\n@@ -15,4 +12,0 @@\n-            - B:   # the second\n-                x: 1\n-                # of B\n-                y: 2"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: E
+      parent: Fallback
+    changes: "--- \n+++ \n@@ -12,2 +12 @@\n-            # the first\n-            - A: {}\n+            - E: { name: E }\n@@ -15,4 +13,0 @@\n-            - B:   # the second\n-                x: 1\n-                # of B\n-                y: 2"
+  - ops:
+    - op: add_node
+      kind: E
+      parent: Parallel
+      index: 1
+    changes: "--- \n+++ \n@@ -21,0 +22 @@\n+          - E: { name: E }"
+  - ops:
+    - op: add_node
+      kind: E
+      parent: Fallback
+      index: 1
+    changes: "--- \n+++ \n@@ -14,0 +15 @@\n+            - E: { name: E }"
+  - ops:
+    - op: add_node
+      kind: E
+      parent: Inverter
+    changes: "--- \n+++ \n@@ -6,0 +7,2 @@\n+          child:\n+            E: { name: E }"
+- about: a node in { } that gets or loses a child is written over lines, its children keeping their text
+  text: |
+    version: 1
+    root:
+      Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: "{g}" } } ] }   # all of it
+  cases:
+  - ops:
+    - op: add_node
+      kind: Fallback
+      parent: s
+    changes: "--- \n+++ \n@@ -3 +3,6 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence:   # all of it\n+    name: s\n+    children:\n+      - { AlwaysSuccess: {} }\n+      - { MoveTo: { goal: \"{g}\" } }\n+      - Fallback: { name: Fallback }"
+  - ops:
+    - op: add_node
+      kind: Fallback
+      parent: s
+      index: 0
+    changes: "--- \n+++ \n@@ -3 +3,6 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence:   # all of it\n+    name: s\n+    children:\n+      - Fallback: { name: Fallback }\n+      - { AlwaysSuccess: {} }\n+      - { MoveTo: { goal: \"{g}\" } }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '0'
+    changes: "--- \n+++ \n@@ -3 +3,4 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence:   # all of it\n+    name: s\n+    children:\n+      - { MoveTo: { goal: \"{g}\" } }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '0'
+      - '1'
+    changes: "--- \n+++ \n@@ -3 +3,3 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence:   # all of it\n+    name: s\n+    children:"
+  - ops:
+    - op: move_node
+      node: '0'
+      parent: s
+    changes: "--- \n+++ \n@@ -3 +3,5 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence:   # all of it\n+    name: s\n+    children:\n+      - { MoveTo: { goal: \"{g}\" } }\n+      - { AlwaysSuccess: {} }"
+  - ops:
+    - op: move_node
+      node: MoveTo
+      parent: s
+      index: 0
+    changes: "--- \n+++ \n@@ -3 +3,5 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence:   # all of it\n+    name: s\n+    children:\n+      - { MoveTo: { goal: \"{g}\" } }\n+      - { AlwaysSuccess: {} }"
+  - ops:
+    - op: set_node
+      node: s
+      key: name
+      value: t
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence: { name: t, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: speed
+      value: '1'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\", speed: 1 } } ] }   # all of it"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: goal
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: { goal: \"{g}\" } } ] }   # all of it\n+  Sequence: { name: s, children: [ { AlwaysSuccess: {} }, { MoveTo: {} } ] }   # all of it"
+- about: only the nodes on the way to the change are written over lines
+  text: |
+    version: 1
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }
+          - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others
+  cases:
+  - ops:
+    - op: add_node
+      kind: D
+      parent: '0.0'
+    changes: "--- \n+++ \n@@ -5 +5,7 @@\n-      - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }\n+      - SkipUnlessUpdated:\n+          entry: goal\n+          child:\n+            Sequence:\n+              children:\n+                - { A: {} }\n+                - D: { name: D }"
+  - ops:
+    - op: add_node
+      kind: D
+      parent: '1'
+      index: 1
+    changes: "--- \n+++ \n@@ -6 +6,5 @@\n-      - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others\n+      - Fallback:   # others\n+          children:\n+            - { B: { x: [1, 2] } }\n+            - D: { name: D }\n+            - { C: {} }"
+  - ops:
+    - op: move_node
+      node: A
+      parent: Fallback
+      index: 0
+    changes: "--- \n+++ \n@@ -5,2 +5,10 @@\n-      - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }\n-      - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others\n+      - SkipUnlessUpdated:\n+          entry: goal\n+          child:\n+            Sequence:\n+              children:\n+      - Fallback:   # others\n+          children:\n+            - { A: {} }\n+            - { B: { x: [1, 2] } }\n+            - { C: {} }"
+  - ops:
+    - op: move_node
+      node: C
+      parent: '0.0'
+    changes: "--- \n+++ \n@@ -5,2 +5,10 @@\n-      - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }\n-      - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others\n+      - SkipUnlessUpdated:\n+          entry: goal\n+          child:\n+            Sequence:\n+              children:\n+                - { A: {} }\n+                - { C: {} }\n+      - Fallback:   # others\n+          children:\n+            - { B: { x: [1, 2] } }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '0.0'
+    changes: "--- \n+++ \n@@ -5 +5,2 @@\n-      - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }\n+      - SkipUnlessUpdated:\n+          entry: goal"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1'
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-      - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others"
+  - ops:
+    - op: move_node
+      node: '1'
+      parent: .
+      index: 0
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+      - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others\n@@ -6 +6,0 @@\n-      - { Fallback: { children: [ { B: { x: [1, 2] } }, { C: {} } ] } }   # others"
+  - ops:
+    - op: set_node
+      node: SkipUnlessUpdated
+      key: entry
+      value: g2
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-      - SkipUnlessUpdated: { entry: goal, child: { Sequence: { children: [ { A: {} } ] } } }\n+      - SkipUnlessUpdated: { entry: g2, child: { Sequence: { children: [ { A: {} } ] } } }"
+- about: a { } over lines, comments inside it
+  text: |
+    version: 1
+    root: { Sequence: { name: s,   # its name
+      children: [   # what it does
+        # the first
+        { A: {} },   # one
+        { B: { x: 1,   # the x
+               y: 2 } } ] } }   # the end
+  cases:
+  - ops:
+    - op: add_node
+      kind: C
+      parent: s
+    changes: "--- \n+++ \n@@ -2,6 +2,9 @@\n-root: { Sequence: { name: s,   # its name\n-  children: [   # what it does\n-    # the first\n-    { A: {} },   # one\n-    { B: { x: 1,   # the x\n-           y: 2 } } ] } }   # the end\n+root:   # the end\n+  Sequence:\n+    name: s   # its name\n+    children:   # what it does\n+      # the first\n+      - { A: {} }   # one\n+      - { B: { x: 1,   # the x\n+        y: 2 } }\n+      - C: { name: C }"
+  - ops:
+    - op: add_node
+      kind: C
+      parent: s
+      index: 0
+    changes: "--- \n+++ \n@@ -2,6 +2,9 @@\n-root: { Sequence: { name: s,   # its name\n-  children: [   # what it does\n-    # the first\n-    { A: {} },   # one\n-    { B: { x: 1,   # the x\n-           y: 2 } } ] } }   # the end\n+root:   # the end\n+  Sequence:\n+    name: s   # its name\n+    children:   # what it does\n+      - C: { name: C }\n+      # the first\n+      - { A: {} }   # one\n+      - { B: { x: 1,   # the x\n+        y: 2 } }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - A
+    changes: "--- \n+++ \n@@ -2,6 +2,6 @@\n-root: { Sequence: { name: s,   # its name\n-  children: [   # what it does\n-    # the first\n-    { A: {} },   # one\n-    { B: { x: 1,   # the x\n-           y: 2 } } ] } }   # the end\n+root:   # the end\n+  Sequence:\n+    name: s   # its name\n+    children:   # what it does\n+      - { B: { x: 1,   # the x\n+        y: 2 } }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - B
+    changes: "--- \n+++ \n@@ -2,6 +2,6 @@\n-root: { Sequence: { name: s,   # its name\n-  children: [   # what it does\n-    # the first\n-    { A: {} },   # one\n-    { B: { x: 1,   # the x\n-           y: 2 } } ] } }   # the end\n+root:   # the end\n+  Sequence:\n+    name: s   # its name\n+    children:   # what it does\n+      # the first\n+      - { A: {} }   # one"
+  - ops:
+    - op: move_node
+      node: B
+      parent: s
+      index: 0
+    changes: "--- \n+++ \n@@ -2,6 +2,8 @@\n-root: { Sequence: { name: s,   # its name\n-  children: [   # what it does\n-    # the first\n-    { A: {} },   # one\n-    { B: { x: 1,   # the x\n-           y: 2 } } ] } }   # the end\n+root:   # the end\n+  Sequence:\n+    name: s   # its name\n+    children:   # what it does\n+      - { B: { x: 1,   # the x\n+        y: 2 } }\n+      # the first\n+      - { A: {} }   # one"
+- about: a control node with settings and no children
+  text: |
+    version: 1
+    root:
+      Sequence: { name: s }
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3 +3,4 @@\n-  Sequence: { name: s }\n+  Sequence:\n+    name: s\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    changes: "--- \n+++ \n@@ -3 +3,4 @@\n-  Sequence: { name: s }\n+  Sequence:\n+    name: s\n+    children:\n+      - C: { name: C }"
+- about: a control node with nothing
+  text: |
+    version: 1
+    root:
+      Sequence:
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+    children:\n+      - C: { name: C }"
+- about: a control node with { }, a comment after it
+  text: |
+    version: 1
+    root:
+      Sequence: {}   # all
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3 +3,3 @@\n-  Sequence: {}   # all\n+  Sequence:   # all\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    changes: "--- \n+++ \n@@ -3 +3,3 @@\n-  Sequence: {}   # all\n+  Sequence:   # all\n+    children:\n+      - C: { name: C }"
+- about: 'children: with nothing'
+  text: |
+    version: 1
+    root:
+      Sequence:
+        children:
+        name: s
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+      - C: { name: C }"
+- about: 'children: with a list of none'
+  text: |
+    version: 1
+    root:
+      Sequence:
+        name: s
+        children: []   # none yet
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -5 +5,2 @@\n-    children: []   # none yet\n+    children:   # none yet\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    changes: "--- \n+++ \n@@ -5 +5,2 @@\n-    children: []   # none yet\n+    children:   # none yet\n+      - C: { name: C }"
+- about: 'children: null, written'
+  text: |
+    version: 1
+    root:
+      Sequence:
+        children: null
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -4 +4,2 @@\n-    children: null\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    changes: "--- \n+++ \n@@ -4 +4,2 @@\n-    children: null\n+    children:\n+      - C: { name: C }"
+- about: 'children: with no list'
+  text: |
+    version: 1
+    root:
+      Sequence:
+        children: { A: {} }
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the children of Sequence are not a list: change it in the text'
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: add_node
+      kind: B
+      parent: .
+      index: 0
+    - op: remove_nodes
+      nodes:
+      - A
+      - B
+    - op: add_node
+      kind: C
+      parent: .
+    error: 'operation 1 of 4: the children of Sequence are not a list: change it in the text'
+- about: a decorator with nothing
+  text: |
+    version: 1
+    root:
+      Inverter:
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+    child:\n+      A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: remove_nodes
+      nodes:
+      - A
+    changes: ''
+  - ops:
+    - op: add_node
+      kind: Sequence
+      parent: .
+    - op: add_node
+      kind: A
+      parent: Sequence
+    - op: add_node
+      kind: B
+      parent: Sequence
+    changes: "--- \n+++ \n@@ -3,0 +4,6 @@\n+    child:\n+      Sequence:\n+        name: Sequence\n+        children:\n+          - A: { name: A }\n+          - B: { name: B }"
+- about: a decorator with a setting
+  text: |
+    version: 1
+    root:
+      Repeat: { num_cycles: 3 }
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3 +3,4 @@\n-  Repeat: { num_cycles: 3 }\n+  Repeat:\n+    num_cycles: 3\n+    child:\n+      A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: remove_nodes
+      nodes:
+      - A
+    changes: "--- \n+++ \n@@ -3 +3,2 @@\n-  Repeat: { num_cycles: 3 }\n+  Repeat:\n+    num_cycles: 3"
+  - ops:
+    - op: add_node
+      kind: Sequence
+      parent: .
+    - op: add_node
+      kind: A
+      parent: Sequence
+    - op: add_node
+      kind: B
+      parent: Sequence
+    changes: "--- \n+++ \n@@ -3 +3,8 @@\n-  Repeat: { num_cycles: 3 }\n+  Repeat:\n+    num_cycles: 3\n+    child:\n+      Sequence:\n+        name: Sequence\n+        children:\n+          - A: { name: A }\n+          - B: { name: B }"
+- about: 'a decorator whose child: has nothing'
+  text: |
+    version: 1
+    root:
+      Repeat:
+        child:   # to do
+        num_cycles: 3
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -4,0 +5 @@\n+      A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: remove_nodes
+      nodes:
+      - A
+    changes: "--- \n+++ \n@@ -4 +3,0 @@\n-    child:   # to do"
+  - ops:
+    - op: add_node
+      kind: Sequence
+      parent: .
+    - op: add_node
+      kind: A
+      parent: Sequence
+    - op: add_node
+      kind: B
+      parent: Sequence
+    changes: "--- \n+++ \n@@ -4,0 +5,5 @@\n+      Sequence:\n+        name: Sequence\n+        children:\n+          - A: { name: A }\n+          - B: { name: B }"
+- about: 'a decorator whose child: is null'
+  text: |
+    version: 1
+    root:
+      Inverter: { child: null }
+  cases:
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3 +3,3 @@\n-  Inverter: { child: null }\n+  Inverter:\n+    child:\n+      A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    - op: remove_nodes
+      nodes:
+      - A
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  Inverter: { child: null }\n+  Inverter:"
+  - ops:
+    - op: add_node
+      kind: Sequence
+      parent: .
+    - op: add_node
+      kind: A
+      parent: Sequence
+    - op: add_node
+      kind: B
+      parent: Sequence
+    changes: "--- \n+++ \n@@ -3 +3,7 @@\n-  Inverter: { child: null }\n+  Inverter:\n+    child:\n+      Sequence:\n+        name: Sequence\n+        children:\n+          - A: { name: A }\n+          - B: { name: B }"
+- about: a file with no root
+  text: |
+    version: 1
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sequence
+      name: s
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+root:\n+  Sequence: { name: s }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: a b.tree.yaml
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+root:\n+  SubTree: { name: SubTree, tree: a b.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the tree has no root yet: a node added with no parent is the root'
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -1,0 +2,5 @@\n+root:\n+  Sequence:\n+    name: Sequence\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: ''
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+tick: { period: 100ms }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+inputs:\n+  g: { type: fw/bool }"
+- about: a file with no root and a comment at its end
+  text: |
+    version: 1
+    blackboard:
+      n: { type: fw/int32 }
+
+    # to do
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sequence
+      name: s
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+root:\n+  Sequence: { name: s }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: a b.tree.yaml
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+root:\n+  SubTree: { name: SubTree, tree: a b.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the tree has no root yet: a node added with no parent is the root'
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -3,0 +4,5 @@\n+root:\n+  Sequence:\n+    name: Sequence\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: ''
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+tick: { period: 100ms }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -3,0 +4,2 @@\n+inputs:\n+  g: { type: fw/bool }"
+- about: 'root: with nothing, a key after it'
+  text: |
+    version: 1
+    root:   # to do
+    tick: { period: 1s }
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sequence
+      name: s
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+  Sequence: { name: s }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: a b.tree.yaml
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+  SubTree: { name: SubTree, tree: a b.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the tree has no root yet: a node added with no parent is the root'
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -2,0 +3,4 @@\n+  Sequence:\n+    name: Sequence\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-root:   # to do"
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-tick: { period: 1s }\n+tick: { period: 100ms }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+inputs:\n+  g: { type: fw/bool }"
+- about: 'root: null, written'
+  text: |
+    version: 1
+    root: null
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sequence
+      name: s
+    changes: "--- \n+++ \n@@ -2 +2,2 @@\n-root: null\n+root:\n+  Sequence: { name: s }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: a b.tree.yaml
+    changes: "--- \n+++ \n@@ -2 +2,2 @@\n-root: null\n+root:\n+  SubTree: { name: SubTree, tree: a b.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the tree has no root yet: a node added with no parent is the root'
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -2 +2,5 @@\n-root: null\n+root:\n+  Sequence:\n+    name: Sequence\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-root: null"
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+tick: { period: 100ms }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+inputs:\n+  g: { type: fw/bool }"
+- about: an empty file
+  text: ''
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sequence
+      name: s
+    changes: "--- \n+++ \n@@ -0,0 +1,2 @@\n+root:\n+  Sequence: { name: s }"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: a b.tree.yaml
+    changes: "--- \n+++ \n@@ -0,0 +1,2 @@\n+root:\n+  SubTree: { name: SubTree, tree: a b.tree.yaml }"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the tree has no root yet: a node added with no parent is the root'
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -0,0 +1,5 @@\n+root:\n+  Sequence:\n+    name: Sequence\n+    children:\n+      - A: { name: A }"
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: ''
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -0,0 +1 @@\n+tick: { period: 100ms }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -0,0 +1,2 @@\n+inputs:\n+  g: { type: fw/bool }"
+- about: a file with no line end at its end
+  text: 'version: 1'
+  cases:
+  - ops:
+    - op: add_node
+      kind: Sequence
+      name: s
+    changes: "--- \n+++ \n@@ -1,0 +2,3 @@\n+root:\n+  Sequence: { name: s }\n+"
+  - ops:
+    - op: add_node
+      kind: SubTree
+      tree: a b.tree.yaml
+    changes: "--- \n+++ \n@@ -1,0 +2,3 @@\n+root:\n+  SubTree: { name: SubTree, tree: a b.tree.yaml }\n+"
+  - ops:
+    - op: add_node
+      kind: A
+      parent: .
+    error: 'the tree has no root yet: a node added with no parent is the root'
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: add_node
+      kind: A
+      parent: .
+    changes: "--- \n+++ \n@@ -1,0 +2,6 @@\n+root:\n+  Sequence:\n+    name: Sequence\n+    children:\n+      - A: { name: A }\n+"
+  - ops:
+    - op: add_node
+      kind: Sequence
+    - op: remove_nodes
+      nodes:
+      - .
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+"
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -1,0 +2,2 @@\n+tick: { period: 100ms }\n+"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -1,0 +2,3 @@\n+inputs:\n+  g: { type: fw/bool }\n+"
+- about: a file in { } is changed where a value changes, and not where lines are needed
+  text: |
+    { version: 1, root: { Sequence: { name: s, children: [ { A: { x: 1 } } ] } } }
+  cases:
+  - ops:
+    - op: set_node
+      node: A
+      key: x
+      value: '2'
+    changes: "--- \n+++ \n@@ -1 +1 @@\n-{ version: 1, root: { Sequence: { name: s, children: [ { A: { x: 1 } } ] } } }\n+{ version: 1, root: { Sequence: { name: s, children: [ { A: { x: 2 } } ] } } }"
+  - ops:
+    - op: add_node
+      kind: B
+      parent: s
+    error: 'the whole file is written in { }: change it in the text'
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - A
+    error: 'the whole file is written in { }: change it in the text'
+  - ops:
+    - op: add_key
+      section: inputs
+      name: g
+      type: fw/bool
+    error: 'the whole file is written in { }: change it in the text'
+  - ops:
+    - op: set_tick
+      period: 1s
+    error: 'the whole file is written in { }: change it in the text'
+- about: a node without one kind is no node
+  text: |
+    version: 1
+    root:
+      Sequence:
+        children:
+          - A: {}
+            B: {}
+          - C
+          - D: {}
+  cases:
+  - ops:
+    - op: set_node
+      node: D
+      key: x
+      value: '1'
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      - D: {}\n+      - D: { x: 1 }"
+  - ops:
+    - op: set_node
+      node: '0'
+      key: x
+      value: '1'
+    error: there is no node '0' in this tree
+  - ops:
+    - op: set_node
+      node: A
+      key: x
+      value: '1'
+    error: there is no node 'A' in this tree
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '2'
+    changes: "--- \n+++ \n@@ -8 +7,0 @@\n-      - D: {}"
+  - ops:
+    - op: add_node
+      kind: E
+      parent: .
+      index: 1
+    changes: "--- \n+++ \n@@ -6,0 +7 @@\n+      - E: { name: E }"
+- about: 'settings: changed in place, added, taken out'
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }   # aligned
+    root:
+      Sequence:
+        name: main
+        children:
+          - AlwaysSuccess: {}
+          - Inverter:
+              child: { AlwaysFailure: {} }
+          - MoveTo: { goal: "{goal}" }   # keep me
+    # the end
+  cases:
+  - ops:
+    - op: set_node
+      node: main
+      key: name
+      value: top
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-    name: main\n+    name: top"
+  - ops:
+    - op: set_node
+      node: main
+      key: name
+      value: 2x
+    error: '''2x'' is not a node name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: set_node
+      node: main
+      key: name
+      value: null
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-    name: main"
+  - ops:
+    - op: set_node
+      node: main
+      key: num
+      value: '3'
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+    num: 3"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: goal
+      value: '{other}'
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-      - MoveTo: { goal: \"{goal}\" }   # keep me\n+      - MoveTo: { goal: \"{other}\" }   # keep me"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: goal
+      value: 'true'
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-      - MoveTo: { goal: \"{goal}\" }   # keep me\n+      - MoveTo: { goal: true }   # keep me"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: speed
+      value: '0.5'
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-      - MoveTo: { goal: \"{goal}\" }   # keep me\n+      - MoveTo: { goal: \"{goal}\", speed: 0.5 }   # keep me"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: goal
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-      - MoveTo: { goal: \"{goal}\" }   # keep me\n+      - MoveTo: {}   # keep me"
+  - ops:
+    - op: set_node
+      node: MoveTo
+      key: speed
+    changes: ''
+  - ops:
+    - op: set_node
+      node: AlwaysSuccess
+      key: name
+      value: a
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      - AlwaysSuccess: {}\n+      - AlwaysSuccess: { name: a }"
+  - ops:
+    - op: set_node
+      node: '1.0'
+      key: name
+      value: fails
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-          child: { AlwaysFailure: {} }\n+          child: { AlwaysFailure: { name: fails } }"
+  - ops:
+    - op: set_node
+      node: main
+      key: children
+      value: x
+    error: children is changed by moving nodes
+  - ops:
+    - op: set_node
+      node: Inverter
+      key: child
+    error: child is changed by moving nodes
+  - ops:
+    - op: set_node
+      node: main
+      key: a b
+      value: x
+    error: '''a b'' cannot be a setting''s name: letters, digits and _'
+  - ops:
+    - op: set_node
+      node: nobody
+      key: name
+      value: x
+    error: there is no node 'nobody' in this tree
+- about: a value is quoted when it must be, and stays the text or the number that was typed
+  text: |
+    version: 1
+    root:
+      LogMessage: { name: say, message: x }   # said
+  cases:
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: hello, world
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"hello, world\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: a}b
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"a}b\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '[1'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"[1\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '[1, 2]'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"[1, 2]\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'x # y'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"x # y\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: ''''
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"'\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: say "hi"
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: say \"hi\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '3'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 3 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '1.0'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 1.0 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '-1'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: -1 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '+1'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: +1 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '0x10'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 0x10 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '1_000'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 1_000 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 1e3
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 1e3 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '.5'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: .5 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 500ms
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 500ms }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'true'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: true }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'True'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: True }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'yes'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: yes }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'on'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: on }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'null'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: null }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '~'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"~\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: ''
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '  spaced  '
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: spaced }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'a: b'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"a: b\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 'key:'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"key:\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '{goal}'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"{goal}\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '- x'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"- x\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '*a'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"*a\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '&a'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"&a\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '!x'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"!x\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '@x'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"@x\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '%x'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"%x\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '`x'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"`x\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: '?'
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"?\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: 輪子 🚗
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: 輪子 \U0001F697 }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: "a\tb"
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: a\tb }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: |-
+        two
+        lines
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \"two\\nlines\" }   # said"
+  - ops:
+    - op: set_node
+      node: say
+      key: message
+      value: \
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  LogMessage: { name: say, message: x }   # said\n+  LogMessage: { name: say, message: \\ }   # said"
+- about: connecting writes the key as the port takes it
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
+    blackboard:
+      count: { type: fw/int32, init: 0 }   # of the rounds
+    resources:
+      map: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated:
+              entry: goal
+              child:
+                Plan: { goal: "{goal}", path: "{route}", map: "{map}" }
+          - SetBlackboard: { output_key: count, value: "{route}" }
+          - MoveTo: { goal: true, n: "{count}" }
+          - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: "{map}", spot: "{goal}" }
+          - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: "{route}" }
+  cases:
+  - ops:
+    - op: connect
+      node: MoveTo
+      port: cmd
+      key: out
+    changes: "--- \n+++ \n@@ -16 +16 @@\n-      - MoveTo: { goal: true, n: \"{count}\" }\n+      - MoveTo: { goal: true, n: \"{count}\", cmd: \"{out}\" }"
+  - ops:
+    - op: connect
+      node: MoveTo
+      port: goal
+      key: goal
+    changes: "--- \n+++ \n@@ -16 +16 @@\n-      - MoveTo: { goal: true, n: \"{count}\" }\n+      - MoveTo: { goal: \"{goal}\", n: \"{count}\" }"
+  - ops:
+    - op: connect
+      node: SkipUnlessUpdated
+      port: entry
+      key: count
+    changes: "--- \n+++ \n@@ -12 +12 @@\n-          entry: goal\n+          entry: count"
+  - ops:
+    - op: connect
+      node: SetBlackboard
+      port: output_key
+      key: goal
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-      - SetBlackboard: { output_key: count, value: \"{route}\" }\n+      - SetBlackboard: { output_key: goal, value: \"{route}\" }"
+  - ops:
+    - op: connect
+      node: SetBlackboard
+      port: value
+      key: goal
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-      - SetBlackboard: { output_key: count, value: \"{route}\" }\n+      - SetBlackboard: { output_key: count, value: \"{goal}\" }"
+  - ops:
+    - op: connect
+      node: Plan
+      port: map
+      key: grid
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n+            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{grid}\" }"
+  - ops:
+    - op: connect
+      node: dock
+      port: spot
+      key: count
+    changes: "--- \n+++ \n@@ -17 +17 @@\n-      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{goal}\" }\n+      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{count}\" }"
+  - ops:
+    - op: connect
+      node: MoveTo
+      port: cmd
+      key: a-b
+    error: '''a-b'' is not a key name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: connect
+      node: MoveTo
+      port: name
+      key: goal
+    error: '''name'' is not a port'
+  - ops:
+    - op: connect
+      node: dock
+      port: tree
+      key: goal
+    error: '''tree'' is not a port'
+  - ops:
+    - op: connect
+      node: Sequence
+      port: children
+      key: goal
+    error: '''children'' is not a port'
+  - ops:
+    - op: connect
+      node: MoveTo
+      port: a b
+      key: goal
+    error: '''a b'' is not a port'
+  - ops:
+    - op: connect
+      node: nobody
+      port: goal
+      key: goal
+    error: there is no node 'nobody' in this tree
+- about: renaming a key changes where it is declared and every place that names it; a resource is no key
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
+    blackboard:
+      count: { type: fw/int32, init: 0 }   # of the rounds
+    resources:
+      map: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated:
+              entry: goal
+              child:
+                Plan: { goal: "{goal}", path: "{route}", map: "{map}" }
+          - SetBlackboard: { output_key: count, value: "{route}" }
+          - MoveTo: { goal: true, n: "{count}" }
+          - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: "{map}", spot: "{goal}" }
+          - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: "{route}" }
+  cases:
+  - ops:
+    - op: rename_key
+      from: goal
+      to: target
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\n+  target: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\n@@ -12 +12 @@\n-          entry: goal\n+          entry: target\n@@ -14 +14 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n+            Plan: { goal: \"{target}\", path: \"{route}\", map: \"{map}\" }\n@@ -17 +17 @@\n-      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{goal}\" }\n+      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{target}\" }"
+  - ops:
+    - op: rename_key
+      from: count
+      to: total
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  count: { type: fw/int32, init: 0 }   # of the rounds\n+  total: { type: fw/int32, init: 0 }   # of the rounds\n@@ -15,2 +15,2 @@\n-      - SetBlackboard: { output_key: count, value: \"{route}\" }\n-      - MoveTo: { goal: true, n: \"{count}\" }\n+      - SetBlackboard: { output_key: total, value: \"{route}\" }\n+      - MoveTo: { goal: true, n: \"{total}\" }"
+  - ops:
+    - op: rename_key
+      from: route
+      to: way
+    changes: "--- \n+++ \n@@ -14,2 +14,2 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n-      - SetBlackboard: { output_key: count, value: \"{route}\" }\n+            Plan: { goal: \"{goal}\", path: \"{way}\", map: \"{map}\" }\n+      - SetBlackboard: { output_key: count, value: \"{way}\" }\n@@ -18 +18 @@\n-      - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: \"{route}\" }\n+      - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: \"{way}\" }"
+  - ops:
+    - op: rename_key
+      from: map
+      to: m
+    error: there is no key 'map' in this tree
+  - ops:
+    - op: rename_key
+      from: goal
+      to: goal
+    changes: ''
+  - ops:
+    - op: rename_key
+      from: goal
+      to: count
+    error: there is a key 'count' already
+  - ops:
+    - op: rename_key
+      from: goal
+      to: route
+    error: there is a key 'route' already
+  - ops:
+    - op: rename_key
+      from: route
+      to: goal
+    error: there is a key 'goal' already
+  - ops:
+    - op: rename_key
+      from: goal
+      to: status
+    error: 'status is the behavior block''s built-in output (the root''s result): choose another name'
+  - ops:
+    - op: rename_key
+      from: goal
+      to: 2x
+    error: '''2x'' is not a key name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: rename_key
+      from: nope
+      to: x
+    error: there is no key 'nope' in this tree
+  - ops:
+    - op: rename_key
+      from: goal
+      to: map
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\n+  map: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\n@@ -12 +12 @@\n-          entry: goal\n+          entry: map\n@@ -14 +14 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n+            Plan: { goal: \"{map}\", path: \"{route}\", map: \"{map}\" }\n@@ -17 +17 @@\n-      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{goal}\" }\n+      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{map}\" }"
+- about: removing a key takes its declaration and its connections; not while a built-in node needs it
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
+    blackboard:
+      count: { type: fw/int32, init: 0 }   # of the rounds
+    resources:
+      map: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated:
+              entry: goal
+              child:
+                Plan: { goal: "{goal}", path: "{route}", map: "{map}" }
+          - SetBlackboard: { output_key: count, value: "{route}" }
+          - MoveTo: { goal: true, n: "{count}" }
+          - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: "{map}", spot: "{goal}" }
+          - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: "{route}" }
+  cases:
+  - ops:
+    - op: remove_key
+      key: goal
+    error: 'key ''goal'' is what SkipUnlessUpdated.entry (line 12) names: connect it to another key first'
+  - ops:
+    - op: remove_key
+      key: route
+    error: 'key ''route'' is what SetBlackboard.value (line 15) names: connect it to another key first'
+  - ops:
+    - op: remove_key
+      key: count
+    error: 'key ''count'' is what SetBlackboard.output_key (line 15) names: connect it to another key first'
+  - ops:
+    - op: remove_key
+      key: map
+    error: there is no key 'map' in this tree
+  - ops:
+    - op: remove_key
+      key: nope
+    error: there is no key 'nope' in this tree
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1'
+    - op: remove_key
+      key: route
+    changes: "--- \n+++ \n@@ -14,2 +14 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n-      - SetBlackboard: { output_key: count, value: \"{route}\" }\n+            Plan: { goal: \"{goal}\", map: \"{map}\" }\n@@ -18 +17 @@\n-      - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: \"{route}\" }\n+      - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}' }"
+  - ops:
+    - op: remove_nodes
+      nodes:
+      - '1'
+    - op: remove_key
+      key: count
+    changes: "--- \n+++ \n@@ -4,2 +4 @@\n-blackboard:\n-  count: { type: fw/int32, init: 0 }   # of the rounds\n+blackboard: {}\n@@ -15,2 +14 @@\n-      - SetBlackboard: { output_key: count, value: \"{route}\" }\n-      - MoveTo: { goal: true, n: \"{count}\" }\n+      - MoveTo: { goal: true }"
+  - ops:
+    - op: connect
+      node: SkipUnlessUpdated
+      port: entry
+      key: count
+    - op: remove_key
+      key: goal
+    changes: "--- \n+++ \n@@ -2,2 +2 @@\n-inputs:\n-  goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }\n+inputs: {}\n@@ -12 +11 @@\n-          entry: goal\n+          entry: count\n@@ -14 +13 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n+            Plan: { path: \"{route}\", map: \"{map}\" }\n@@ -17 +16 @@\n-      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{goal}\" }\n+      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\" }"
+- about: removing a resource takes its declaration and the ports that take it
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
+    blackboard:
+      count: { type: fw/int32, init: 0 }   # of the rounds
+    resources:
+      map: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated:
+              entry: goal
+              child:
+                Plan: { goal: "{goal}", path: "{route}", map: "{map}" }
+          - SetBlackboard: { output_key: count, value: "{route}" }
+          - MoveTo: { goal: true, n: "{count}" }
+          - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: "{map}", spot: "{goal}" }
+          - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: "{route}" }
+  cases:
+  - ops:
+    - op: remove_resource
+      resource: map
+    changes: "--- \n+++ \n@@ -6,2 +6 @@\n-resources:\n-  map: { type: nav/Map }\n+resources: {}\n@@ -14 +13 @@\n-            Plan: { goal: \"{goal}\", path: \"{route}\", map: \"{map}\" }\n+            Plan: { goal: \"{goal}\", path: \"{route}\" }\n@@ -17,2 +16,2 @@\n-      - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: \"{map}\", spot: \"{goal}\" }\n-      - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: \"{route}\" }\n+      - SubTree: { name: dock, tree: trees/dock.tree.yaml, spot: \"{goal}\" }\n+      - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, spot: \"{route}\" }"
+  - ops:
+    - op: remove_resource
+      resource: goal
+    error: there is no resource 'goal' in this tree
+  - ops:
+    - op: remove_resource
+      resource: nope
+    error: there is no resource 'nope' in this tree
+- about: 'a key and a resource of one name; a block or a tree that is not there: what resources: alone has is a resource'
+  text: |
+    version: 1
+    blackboard:
+      map: { type: fw/int32 }
+    resources:
+      map: { type: nav/Map }
+      other: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - Plan: { goal: "{map}", map: "{map}" }
+          - NotBuilt: { a: "{map}", b: "{other}" }
+          - SubTree: { tree: trees/gone.tree.yaml, a: "{map}", b: "{other}" }
+  cases:
+  - ops:
+    - op: rename_key
+      from: map
+      to: m
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  map: { type: fw/int32 }\n+  m: { type: fw/int32 }\n@@ -10,3 +10,3 @@\n-      - Plan: { goal: \"{map}\", map: \"{map}\" }\n-      - NotBuilt: { a: \"{map}\", b: \"{other}\" }\n-      - SubTree: { tree: trees/gone.tree.yaml, a: \"{map}\", b: \"{other}\" }\n+      - Plan: { goal: \"{m}\", map: \"{map}\" }\n+      - NotBuilt: { a: \"{m}\", b: \"{other}\" }\n+      - SubTree: { tree: trees/gone.tree.yaml, a: \"{m}\", b: \"{other}\" }"
+  - ops:
+    - op: rename_key
+      from: other
+      to: o
+    error: there is no key 'other' in this tree
+  - ops:
+    - op: remove_key
+      key: map
+    changes: "--- \n+++ \n@@ -2,2 +2 @@\n-blackboard:\n-  map: { type: fw/int32 }\n+blackboard: {}\n@@ -10,3 +9,3 @@\n-      - Plan: { goal: \"{map}\", map: \"{map}\" }\n-      - NotBuilt: { a: \"{map}\", b: \"{other}\" }\n-      - SubTree: { tree: trees/gone.tree.yaml, a: \"{map}\", b: \"{other}\" }\n+      - Plan: { map: \"{map}\" }\n+      - NotBuilt: { b: \"{other}\" }\n+      - SubTree: { tree: trees/gone.tree.yaml, b: \"{other}\" }"
+  - ops:
+    - op: remove_key
+      key: other
+    error: there is no key 'other' in this tree
+  - ops:
+    - op: remove_resource
+      resource: map
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-  map: { type: nav/Map }\n@@ -10 +9 @@\n-      - Plan: { goal: \"{map}\", map: \"{map}\" }\n+      - Plan: { goal: \"{map}\" }"
+  - ops:
+    - op: remove_resource
+      resource: other
+    changes: "--- \n+++ \n@@ -6 +5,0 @@\n-  other: { type: nav/Map }\n@@ -11,2 +10,2 @@\n-      - NotBuilt: { a: \"{map}\", b: \"{other}\" }\n-      - SubTree: { tree: trees/gone.tree.yaml, a: \"{map}\", b: \"{other}\" }\n+      - NotBuilt: { a: \"{map}\" }\n+      - SubTree: { tree: trees/gone.tree.yaml, a: \"{map}\" }"
+- about: 'a key or a resource is declared under what is there, or in a new section before root:'
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
+    blackboard:
+      count: { type: fw/int32, init: 0 }   # of the rounds
+    resources:
+      map: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated:
+              entry: goal
+              child:
+                Plan: { goal: "{goal}", path: "{route}", map: "{map}" }
+          - SetBlackboard: { output_key: count, value: "{route}" }
+          - MoveTo: { goal: true, n: "{count}" }
+          - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: "{map}", spot: "{goal}" }
+          - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: "{route}" }
+  cases:
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: route
+      type: fw/int32
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+  route: { type: fw/int32 }"
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: speed
+      type: fw/float64
+      init: '0.5'
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+  speed: { type: fw/float64, init: 0.5 }"
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: list
+      type: x/List
+      init: '[1, 2]'
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+  list: { type: x/List, init: [1, 2] }"
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: word
+      type: fw/string
+      init: 'a: b'
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+  word: { type: fw/string, init: \"a: b\" }"
+  - ops:
+    - op: add_key
+      section: outputs
+      name: route
+      type: fw/int32
+    changes: "--- \n+++ \n@@ -7,0 +8,2 @@\n+outputs:\n+  route: { type: fw/int32 }"
+  - ops:
+    - op: add_key
+      section: resources
+      name: grid
+      type: nav/Map
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+  grid: { type: nav/Map }"
+  - ops:
+    - op: add_key
+      section: resources
+      name: goal
+      type: nav/Map
+    changes: "--- \n+++ \n@@ -7,0 +8 @@\n+  goal: { type: nav/Map }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+  a: { type: fw/bool }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: latest
+      init: 'true'
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+  a: { type: fw/bool, mode: latest, init: true }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: sync
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+  a: { type: fw/bool, mode: sync }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: trigger
+      depth: 4
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+  a: { type: fw/bool, mode: trigger, queue: { depth: 4 } }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: wake
+      depth: 4
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+  a: { type: fw/bool, mode: wake, queue: { depth: 4, policy: drop_newest } }"
+- about: what cannot be declared
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/bool, mode: trigger, queue: { depth: 1 } }
+    blackboard:
+      count: { type: fw/int32, init: 0 }   # of the rounds
+    resources:
+      map: { type: nav/Map }
+    root:
+      Sequence:
+        children:
+          - SkipUnlessUpdated:
+              entry: goal
+              child:
+                Plan: { goal: "{goal}", path: "{route}", map: "{map}" }
+          - SetBlackboard: { output_key: count, value: "{route}" }
+          - MoveTo: { goal: true, n: "{count}" }
+          - SubTree: { name: dock, tree: trees/dock.tree.yaml, grid: "{map}", spot: "{goal}" }
+          - SubTree: { name: park, tree: pkg://nav/park.tree.yaml, yard: '{map}', spot: "{route}" }
+  cases:
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: count
+      type: fw/int32
+    error: blackboard has 'count' already
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: goal
+      type: fw/int32
+    error: '''goal'' is declared already: move_key moves it'
+  - ops:
+    - op: add_key
+      section: resources
+      name: map
+      type: nav/Map
+    error: resources has 'map' already
+  - ops:
+    - op: add_key
+      section: outputs
+      name: status
+      type: fw/int32
+    error: 'status is the behavior block''s built-in output (the root''s result): choose another name'
+  - ops:
+    - op: add_key
+      section: outputs
+      name: 2x
+      type: fw/int32
+    error: '''2x'' is not a key name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: add_key
+      section: root
+      name: x
+      type: fw/int32
+    error: '''root'' is not one of inputs, outputs, blackboard, resources'
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: often
+    error: '''often'' is not an input''s mode: trigger, latest, sync or wake'
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: trigger
+    error: 'a trigger input needs its queue: give its depth, how many items may wait'
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: trigger
+      depth: 0
+    error: a queue's depth is a whole number, 1 or more
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: trigger
+      depth: 2
+      policy: drop_all
+    error: '''drop_all'' is not a queue policy: drop_oldest or drop_newest'
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: latest
+      depth: 2
+    error: a queue applies to trigger and wake inputs
+  - ops:
+    - op: add_key
+      section: inputs
+      name: a
+      type: fw/bool
+      mode: sync
+      init: 'true'
+    error: init applies to blackboard keys and latest inputs
+  - ops:
+    - op: add_key
+      section: outputs
+      name: a
+      type: fw/bool
+      init: 'true'
+    error: init applies to blackboard keys and latest inputs
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: a
+      type: fw/bool
+      mode: latest
+    error: only an input has a mode and a queue
+  - ops:
+    - op: add_key
+      section: resources
+      name: a
+      type: nav/Map
+      init: '1'
+    error: init applies to blackboard keys and latest inputs
+- about: sections written in several ways
+  text: |
+    version: 1
+    blackboard: {}   # none yet
+    outputs:
+    inputs: { a: { type: fw/bool }, b: { type: fw/bool } }   # both
+    resources: null
+    # what it does
+    root:
+      AlwaysSuccess: {}
+  cases:
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: k
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -2 +2,2 @@\n-blackboard: {}   # none yet\n+blackboard:   # none yet\n+  k: { type: fw/bool }"
+  - ops:
+    - op: add_key
+      section: outputs
+      name: k
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+  k: { type: fw/bool }"
+  - ops:
+    - op: add_key
+      section: inputs
+      name: k
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -4 +4,4 @@\n-inputs: { a: { type: fw/bool }, b: { type: fw/bool } }   # both\n+inputs:   # both\n+  a: { type: fw/bool }\n+  b: { type: fw/bool }\n+  k: { type: fw/bool }"
+  - ops:
+    - op: add_key
+      section: resources
+      name: k
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -5 +5,2 @@\n-resources: null\n+resources:\n+  k: { type: fw/bool }"
+  - ops:
+    - op: remove_key
+      key: a
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-inputs: { a: { type: fw/bool }, b: { type: fw/bool } }   # both\n+inputs: { b: { type: fw/bool } }   # both"
+  - ops:
+    - op: remove_key
+      key: a
+    - op: remove_key
+      key: b
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-inputs: { a: { type: fw/bool }, b: { type: fw/bool } }   # both\n+inputs: {}   # both"
+  - ops:
+    - op: set_tick
+      period: 1s
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+tick: { period: 1s }"
+  - ops:
+    - op: move_key
+      key: a
+      to: blackboard
+    changes: "--- \n+++ \n@@ -2 +2,2 @@\n-blackboard: {}   # none yet\n+blackboard:   # none yet\n+  a: { type: fw/bool }\n@@ -4 +5 @@\n-inputs: { a: { type: fw/bool }, b: { type: fw/bool } }   # both\n+inputs: { b: { type: fw/bool } }   # both"
+  - ops:
+    - op: move_key
+      key: a
+      to: outputs
+    changes: "--- \n+++ \n@@ -4 +4,2 @@\n-inputs: { a: { type: fw/bool }, b: { type: fw/bool } }   # both\n+  a: { type: fw/bool }\n+inputs: { b: { type: fw/bool } }   # both"
+- about: a section that is no map
+  text: |
+    version: 1
+    blackboard: [a]
+    root:
+      AlwaysSuccess: {}
+  cases:
+  - ops:
+    - op: add_key
+      section: blackboard
+      name: k
+      type: fw/bool
+    error: 'blackboard: is not a map: change it in the text'
+- about: a declared key's type and init
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal
+      a: { type: fw/float64, mode: sync }
+      b: { type: fw/float64, mode: sync }
+      c: { type: fw/float64, init: 1.5 }
+      # wakes it
+      w:
+        type: fw/bool   # whether
+        mode: wake   # how
+        queue: 2   # how many
+    blackboard:
+      # counted
+      n: { type: fw/int32, init: 0 }   # the count
+      l: { type: x/List, init: [1, 2] }
+    sync: { slop: 10ms }   # close
+    # the tree
+    root:
+      Sequence:
+        children:
+          - MoveTo: { goal: "{goal}", n: "{n}", cmd: "{free}", x: "{a}" }
+  cases:
+  - ops:
+    - op: set_key
+      key: goal
+      field: type
+      value: fw/bool
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/bool, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal"
+  - ops:
+    - op: set_key
+      key: w
+      field: type
+      value: fw/int32
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-    type: fw/bool   # whether\n+    type: fw/int32   # whether"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+      value: '5'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32, init: 5 }   # the count"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+      value: '[1, 2]'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32, init: [1, 2] }   # the count"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+      value: '{ x: 1 }'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32, init: { x: 1 } }   # the count"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+      value: '1, w: 2'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32, init: \"1, w: 2\" }   # the count"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+      value: 'a # b'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32, init: \"a # b\" }   # the count"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+      value: '"quoted"'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32, init: \"quoted\" }   # the count"
+  - ops:
+    - op: set_key
+      key: n
+      field: init
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-  n: { type: fw/int32, init: 0 }   # the count\n+  n: { type: fw/int32 }   # the count"
+  - ops:
+    - op: set_key
+      key: l
+      field: init
+      value: '3'
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-  l: { type: x/List, init: [1, 2] }\n+  l: { type: x/List, init: 3 }"
+  - ops:
+    - op: set_key
+      key: l
+      field: init
+      value: ''
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-  l: { type: x/List, init: [1, 2] }\n+  l: { type: x/List, init: \"\" }"
+  - ops:
+    - op: set_key
+      key: c
+      field: init
+      value: '2'
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  c: { type: fw/float64, init: 1.5 }\n+  c: { type: fw/float64, init: 2 }"
+  - ops:
+    - op: set_key
+      key: a
+      field: init
+      value: '2'
+    error: init applies to blackboard keys and latest inputs
+  - ops:
+    - op: set_key
+      key: goal
+      field: init
+      value: '2'
+    error: init applies to blackboard keys and latest inputs
+  - ops:
+    - op: set_key
+      key: n
+      field: type
+    error: 'a key''s type cannot be taken out: give another'
+  - ops:
+    - op: set_key
+      key: n
+      field: mode
+      value: latest
+    error: '''mode'' is not type or init: set_mode and set_queue change the others'
+  - ops:
+    - op: set_key
+      key: free
+      field: type
+      value: fw/bool
+    error: 'there is no ''free'' in inputs:, outputs: or blackboard:'
+- about: 'an input''s mode, and the queue, init and sync: that go with it'
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal
+      a: { type: fw/float64, mode: sync }
+      b: { type: fw/float64, mode: sync }
+      c: { type: fw/float64, init: 1.5 }
+      # wakes it
+      w:
+        type: fw/bool   # whether
+        mode: wake   # how
+        queue: 2   # how many
+    blackboard:
+      # counted
+      n: { type: fw/int32, init: 0 }   # the count
+      l: { type: x/List, init: [1, 2] }
+    sync: { slop: 10ms }   # close
+    # the tree
+    root:
+      Sequence:
+        children:
+          - MoveTo: { goal: "{goal}", n: "{n}", cmd: "{free}", x: "{a}" }
+  cases:
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: latest
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: latest }   # the goal"
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: wake
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: wake, queue: { depth: 4, policy: drop_oldest } }   # the goal"
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: wake
+      depth: 2
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: wake, queue: { depth: 2, policy: drop_oldest } }   # the goal"
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: wake
+      depth: 2
+      policy: null
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: wake, queue: { depth: 2 } }   # the goal"
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: wake
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: wake, queue: { depth: 4, policy: drop_newest } }   # the goal"
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: trigger
+      depth: null
+    error: 'a trigger input needs its queue: give its depth, how many items may wait'
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: latest
+      depth: null
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: latest }   # the goal"
+  - ops:
+    - op: set_mode
+      key: goal
+      mode: sync
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: sync }   # the goal"
+  - ops:
+    - op: set_mode
+      key: w
+      mode: trigger
+      policy: drop_oldest
+    changes: "--- \n+++ \n@@ -10,2 +10,2 @@\n-    mode: wake   # how\n-    queue: 2   # how many\n+    mode: trigger   # how\n+    queue: { depth: 2, policy: drop_oldest }   # how many"
+  - ops:
+    - op: set_mode
+      key: c
+      mode: trigger
+      depth: 8
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  c: { type: fw/float64, init: 1.5 }\n+  c: { type: fw/float64, mode: trigger, queue: { depth: 8, policy: drop_newest } }"
+  - ops:
+    - op: set_mode
+      key: c
+      mode: sync
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  c: { type: fw/float64, init: 1.5 }\n+  c: { type: fw/float64, mode: sync }"
+  - ops:
+    - op: set_mode
+      key: c
+      mode: latest
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  c: { type: fw/float64, init: 1.5 }\n+  c: { type: fw/float64, init: 1.5, mode: latest }"
+  - ops:
+    - op: set_mode
+      key: c
+      mode: trigger
+    error: 'a trigger input needs its queue: give its depth, how many items may wait'
+  - ops:
+    - op: set_mode
+      key: c
+      mode: latest
+      depth: 2
+    error: a queue applies to trigger and wake inputs
+  - ops:
+    - op: set_mode
+      key: c
+      mode: trigger
+      policy: drop_newest
+    error: 'a trigger input needs its queue: give its depth, how many items may wait'
+  - ops:
+    - op: set_mode
+      key: w
+      mode: latest
+    changes: "--- \n+++ \n@@ -10,2 +10 @@\n-    mode: wake   # how\n-    queue: 2   # how many\n+    mode: latest   # how"
+  - ops:
+    - op: set_mode
+      key: w
+      mode: trigger
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-    mode: wake   # how\n+    mode: trigger   # how"
+  - ops:
+    - op: set_mode
+      key: w
+      mode: trigger
+      depth: 3
+    changes: "--- \n+++ \n@@ -10,2 +10,2 @@\n-    mode: wake   # how\n-    queue: 2   # how many\n+    mode: trigger   # how\n+    queue: { depth: 3 }   # how many"
+  - ops:
+    - op: set_mode
+      key: a
+      mode: latest
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  a: { type: fw/float64, mode: sync }\n+  a: { type: fw/float64, mode: latest }"
+  - ops:
+    - op: set_mode
+      key: a
+      mode: latest
+    - op: set_mode
+      key: b
+      mode: trigger
+      depth: 1
+    changes: "--- \n+++ \n@@ -4,2 +4,2 @@\n-  a: { type: fw/float64, mode: sync }\n-  b: { type: fw/float64, mode: sync }\n+  a: { type: fw/float64, mode: latest }\n+  b: { type: fw/float64, mode: trigger, queue: { depth: 1 } }\n@@ -16 +15,0 @@\n-sync: { slop: 10ms }   # close"
+  - ops:
+    - op: set_mode
+      key: n
+      mode: latest
+    error: '''n'' is not one of the tree''s inputs'
+  - ops:
+    - op: set_mode
+      key: a
+      mode: often
+    error: '''often'' is not an input''s mode: trigger, latest, sync or wake'
+- about: 'an input''s queue: what is not given stays'
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal
+      a: { type: fw/float64, mode: sync }
+      b: { type: fw/float64, mode: sync }
+      c: { type: fw/float64, init: 1.5 }
+      # wakes it
+      w:
+        type: fw/bool   # whether
+        mode: wake   # how
+        queue: 2   # how many
+    blackboard:
+      # counted
+      n: { type: fw/int32, init: 0 }   # the count
+      l: { type: x/List, init: [1, 2] }
+    sync: { slop: 10ms }   # close
+    # the tree
+    root:
+      Sequence:
+        children:
+          - MoveTo: { goal: "{goal}", n: "{n}", cmd: "{free}", x: "{a}" }
+  cases:
+  - ops:
+    - op: set_queue
+      key: goal
+      depth: 8
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: trigger, queue: { depth: 8, policy: drop_oldest } }   # the goal"
+  - ops:
+    - op: set_queue
+      key: goal
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_newest } }   # the goal"
+  - ops:
+    - op: set_queue
+      key: goal
+      policy: null
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: trigger, queue: { depth: 4 } }   # the goal"
+  - ops:
+    - op: set_queue
+      key: goal
+      depth: 8
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n+  goal: { type: fw/int32, mode: trigger, queue: { depth: 8, policy: drop_newest } }   # the goal"
+  - ops:
+    - op: set_queue
+      key: goal
+      depth: null
+    error: 'a trigger input needs its queue: give its depth, how many items may wait'
+  - ops:
+    - op: set_queue
+      key: goal
+      depth: 0
+    error: a queue's depth is a whole number, 1 or more
+  - ops:
+    - op: set_queue
+      key: goal
+      policy: newest
+    error: '''newest'' is not a queue policy: drop_oldest or drop_newest'
+  - ops:
+    - op: set_queue
+      key: w
+      depth: 5
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-    queue: 2   # how many\n+    queue: { depth: 5 }   # how many"
+  - ops:
+    - op: set_queue
+      key: w
+      policy: drop_oldest
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-    queue: 2   # how many\n+    queue: { depth: 2, policy: drop_oldest }   # how many"
+  - ops:
+    - op: set_queue
+      key: a
+      depth: 5
+    error: a queue applies to trigger and wake inputs; a is sync
+  - ops:
+    - op: set_queue
+      key: n
+      depth: 5
+    error: '''n'' is not one of the tree''s inputs'
+- about: 'a key declared somewhere else, its comments with it; sync: goes with the last sync input'
+  text: |
+    version: 1
+    inputs:
+      goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal
+      a: { type: fw/float64, mode: sync }
+      b: { type: fw/float64, mode: sync }
+      c: { type: fw/float64, init: 1.5 }
+      # wakes it
+      w:
+        type: fw/bool   # whether
+        mode: wake   # how
+        queue: 2   # how many
+    blackboard:
+      # counted
+      n: { type: fw/int32, init: 0 }   # the count
+      l: { type: x/List, init: [1, 2] }
+    sync: { slop: 10ms }   # close
+    # the tree
+    root:
+      Sequence:
+        children:
+          - MoveTo: { goal: "{goal}", n: "{n}", cmd: "{free}", x: "{a}" }
+  cases:
+  - ops:
+    - op: move_key
+      key: n
+      to: inputs
+    changes: "--- \n+++ \n@@ -12 +11,0 @@\n-blackboard:\n@@ -14,0 +14 @@\n+blackboard:"
+  - ops:
+    - op: move_key
+      key: n
+      to: inputs
+      mode: latest
+      init: '3'
+    changes: "--- \n+++ \n@@ -11,0 +12,2 @@\n+  # counted\n+  n: { type: fw/int32, mode: latest, init: 3 }   # the count\n@@ -13,2 +14,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: inputs
+      init: null
+    changes: "--- \n+++ \n@@ -11,0 +12,2 @@\n+  # counted\n+  n: { type: fw/int32 }   # the count\n@@ -13,2 +14,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: inputs
+      mode: trigger
+      depth: 4
+    changes: "--- \n+++ \n@@ -11,0 +12,2 @@\n+  # counted\n+  n: { type: fw/int32, mode: trigger, queue: { depth: 4 } }   # the count\n@@ -13,2 +14,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: outputs
+    changes: "--- \n+++ \n@@ -13,2 +12,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count\n@@ -16,0 +15,3 @@\n+outputs:\n+  # counted\n+  n: { type: fw/int32 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: outputs
+      type: fw/int64
+    changes: "--- \n+++ \n@@ -13,2 +12,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count\n@@ -16,0 +15,3 @@\n+outputs:\n+  # counted\n+  n: { type: fw/int64 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: none
+    changes: "--- \n+++ \n@@ -13,2 +12,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: blackboard
+    changes: ''
+  - ops:
+    - op: move_key
+      key: goal
+      to: blackboard
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n@@ -15,0 +15 @@\n+  goal: { type: fw/int32 }   # the goal"
+  - ops:
+    - op: move_key
+      key: goal
+      to: blackboard
+      init: '7'
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-  goal: { type: fw/int32, mode: trigger, queue: { depth: 4, policy: drop_oldest } }   # the goal\n@@ -15,0 +15 @@\n+  goal: { type: fw/int32, init: 7 }   # the goal"
+  - ops:
+    - op: move_key
+      key: w
+      to: outputs
+    changes: "--- \n+++ \n@@ -7,5 +6,0 @@\n-  # wakes it\n-  w:\n-    type: fw/bool   # whether\n-    mode: wake   # how\n-    queue: 2   # how many\n@@ -16,0 +12,5 @@\n+outputs:\n+  # wakes it\n+  # whether\n+  # how\n+  w: { type: fw/bool }   # how many"
+  - ops:
+    - op: move_key
+      key: l
+      to: inputs
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+  l: { type: x/List, init: [1, 2] }\n@@ -15 +15,0 @@\n-  l: { type: x/List, init: [1, 2] }"
+  - ops:
+    - op: move_key
+      key: l
+      to: none
+    error: 'no node names ''l'': with no declaration it would be gone (remove_key takes it out)'
+  - ops:
+    - op: move_key
+      key: free
+      to: outputs
+      type: fw/bool
+    changes: "--- \n+++ \n@@ -16,0 +17,2 @@\n+outputs:\n+  free: { type: fw/bool }"
+  - ops:
+    - op: move_key
+      key: free
+      to: outputs
+    error: '''type'' is needed: the key''s type'
+  - ops:
+    - op: move_key
+      key: free
+      to: none
+    changes: ''
+  - ops:
+    - op: move_key
+      key: nope
+      to: outputs
+      type: fw/bool
+    error: there is no key 'nope' in this tree
+  - ops:
+    - op: move_key
+      key: n
+      to: resources
+    error: '''resources'' is not one of inputs, outputs, blackboard, none'
+  - ops:
+    - op: move_key
+      key: n
+      to: inputs
+      policy: drop_newest
+      mode: wake
+      depth: 1
+    changes: "--- \n+++ \n@@ -11,0 +12,2 @@\n+  # counted\n+  n: { type: fw/int32, mode: wake, queue: { depth: 1, policy: drop_newest } }   # the count\n@@ -13,2 +14,0 @@\n-  # counted\n-  n: { type: fw/int32, init: 0 }   # the count"
+  - ops:
+    - op: move_key
+      key: n
+      to: outputs
+      init: '2'
+    error: init applies to blackboard keys and latest inputs
+  - ops:
+    - op: move_key
+      key: a
+      to: none
+    - op: move_key
+      key: b
+      to: blackboard
+    changes: "--- \n+++ \n@@ -4,2 +3,0 @@\n-  a: { type: fw/float64, mode: sync }\n-  b: { type: fw/float64, mode: sync }\n@@ -16 +14 @@\n-sync: { slop: 10ms }   # close\n+  b: { type: fw/float64 }"
+  - ops:
+    - op: remove_key
+      key: a
+    changes: "--- \n+++ \n@@ -4 +3,0 @@\n-  a: { type: fw/float64, mode: sync }\n@@ -21 +20 @@\n-      - MoveTo: { goal: \"{goal}\", n: \"{n}\", cmd: \"{free}\", x: \"{a}\" }\n+      - MoveTo: { goal: \"{goal}\", n: \"{n}\", cmd: \"{free}\" }"
+  - ops:
+    - op: remove_key
+      key: a
+    - op: remove_key
+      key: b
+    changes: "--- \n+++ \n@@ -4,2 +3,0 @@\n-  a: { type: fw/float64, mode: sync }\n-  b: { type: fw/float64, mode: sync }\n@@ -16 +13,0 @@\n-sync: { slop: 10ms }   # close\n@@ -21 +18 @@\n-      - MoveTo: { goal: \"{goal}\", n: \"{n}\", cmd: \"{free}\", x: \"{a}\" }\n+      - MoveTo: { goal: \"{goal}\", n: \"{n}\", cmd: \"{free}\" }"
+- about: when the tree ticks
+  text: |
+    version: 1
+    # the tree
+    root:
+      AlwaysSuccess: {}
+  cases:
+  - ops:
+    - op: set_tick
+      period: 100ms
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+tick: { period: 100ms }"
+  - ops:
+    - op: set_tick
+      period: ' 1.5s '
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+tick: { period: 1.5s }"
+  - ops:
+    - op: set_tick
+      period: null
+    changes: ''
+  - ops:
+    - op: set_tick
+    changes: ''
+  - ops:
+    - op: set_tick
+      period: 0s
+    error: 'tick period: a duration greater than 0'
+  - ops:
+    - op: set_tick
+      period: '100'
+    error: 'tick period: a duration with a unit (ns, us, ms, s, m, h), e.g. 100ms'
+  - ops:
+    - op: set_tick
+      period: fast
+    error: 'tick period: a duration with a unit (ns, us, ms, s, m, h), e.g. 100ms'
+  - ops:
+    - op: set_sync
+      slop: 10ms
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+sync: { slop: 10ms }"
+  - ops:
+    - op: set_sync
+      exact: true
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+sync: { exact: true }"
+  - ops:
+    - op: set_sync
+      exact: false
+    changes: ''
+  - ops:
+    - op: set_sync
+    error: set_sync takes slop or exact
+  - ops:
+    - op: set_sync
+      slop: '10'
+    error: 'sync slop: a duration with a unit (ns, us, ms, s, m, h), e.g. 100ms'
+  - ops:
+    - op: set_sync
+      slop: 1ms
+      exact: true
+    error: 'sync: has a slop or is exact: give one of them'
+  - ops:
+    - op: set_tick
+      period: 100ms
+    - op: set_tick
+      period: 1s
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+tick: { period: 1s }"
+  - ops:
+    - op: set_tick
+      period: 100ms
+    - op: set_tick
+      period: null
+    changes: ''
+- about: 'tick: and sync: written in { }'
+  text: |
+    version: 1
+    tick: { period: 1s }   # often
+    sync: { slop: 10ms }   # close
+    root:
+      AlwaysSuccess: {}
+  cases:
+  - ops:
+    - op: set_tick
+      period: 2s
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-tick: { period: 1s }   # often\n+tick: { period: 2s }   # often"
+  - ops:
+    - op: set_tick
+      period: null
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-tick: { period: 1s }   # often"
+  - ops:
+    - op: set_sync
+      slop: 5ms
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-sync: { slop: 10ms }   # close\n+sync: { slop: 5ms }   # close"
+  - ops:
+    - op: set_sync
+      slop: null
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-sync: { slop: 10ms }   # close"
+  - ops:
+    - op: set_sync
+      exact: true
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-sync: { slop: 10ms }   # close\n+sync: { exact: true }   # close"
+  - ops:
+    - op: set_sync
+      exact: false
+    changes: ''
+- about: 'tick: and sync: written over lines'
+  text: |
+    version: 1
+    tick:
+      period: 1s   # often
+    sync:   # close
+      # how close
+      slop: 10ms   # so close
+    root:
+      AlwaysSuccess: {}
+  cases:
+  - ops:
+    - op: set_tick
+      period: 2s
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  period: 1s   # often\n+  period: 2s   # often"
+  - ops:
+    - op: set_tick
+      period: null
+    changes: "--- \n+++ \n@@ -2,2 +1,0 @@\n-tick:\n-  period: 1s   # often"
+  - ops:
+    - op: set_sync
+      slop: 5ms
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  slop: 10ms   # so close\n+  slop: 5ms   # so close"
+  - ops:
+    - op: set_sync
+      slop: null
+    changes: "--- \n+++ \n@@ -4,3 +3,0 @@\n-sync:   # close\n-  # how close\n-  slop: 10ms   # so close"
+  - ops:
+    - op: set_sync
+      exact: true
+    changes: "--- \n+++ \n@@ -5,2 +5 @@\n-  # how close\n-  slop: 10ms   # so close\n+  exact: true"
+  - ops:
+    - op: set_sync
+      exact: false
+    changes: ''
+- about: 'tick: with nothing, and an exact sync:'
+  text: |
+    version: 1
+    tick:
+    sync:
+      exact: true   # none apart
+    root:
+      AlwaysSuccess: {}
+  cases:
+  - ops:
+    - op: set_tick
+      period: 2s
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-tick:\n+tick: { period: 2s }"
+  - ops:
+    - op: set_tick
+      period: null
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-tick:"
+  - ops:
+    - op: set_sync
+      slop: 5ms
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  exact: true   # none apart\n+  slop: 5ms"
+  - ops:
+    - op: set_sync
+      slop: null
+    changes: ''
+  - ops:
+    - op: set_sync
+      exact: true
+    changes: ''
+  - ops:
+    - op: set_sync
+      exact: false
+    changes: "--- \n+++ \n@@ -3,2 +2,0 @@\n-sync:\n-  exact: true   # none apart"

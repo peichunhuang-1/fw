@@ -10,6 +10,7 @@ import type { TreeStatsJson } from "../../shared/tree_live";
 import type { ReplaceCandidate } from "../../src/block_ports";
 import type { GraphEditor } from "../../src/graph_editor";
 import type { TreeSession } from "../../src/tree_editor";
+import type { TreeOperation } from "../../src/tree_operations";
 import { boxStats } from "../samples";
 import { installPackage, manifestBlock } from "./package";
 
@@ -214,6 +215,54 @@ suite("tree editor", () => {
       ),
     );
     if (await undoIfFocused()) await editedTo(uri, (t) => t.includes("Repeat"));
+  });
+
+  test("edits asked for at once, and typing while fw makes them: all of it is in the file", async () => {
+    const text = TREE.replace("root:", "blackboard:\n  flag: { type: fw/int32, init: 0 }\nroot:");
+    const { uri, session } = await openTree(text);
+    const edit = (op: TreeOperation) =>
+      (session as unknown as { edit(ops: TreeOperation[]): Promise<boolean> }).edit([op]);
+    // Nothing waits for fw check to name the nodes: fw names the one it writes, and a place is that of the text the
+    // edit before it made
+    const asked: Promise<unknown>[] = [
+      session.add("AlwaysSuccess", [], 0),
+      session.add("AlwaysSuccess", [], 0),
+      edit({ op: "set_node", node: "3", key: "name", value: "first" }),
+      edit({ op: "connect", node: "first", port: "x", key: "flag" }),
+      edit({ op: "rename_key", from: "x", to: "goal" }),
+      edit({ op: "move_node", node: "4", parent: ".", index: 0 }),
+      edit({ op: "remove_nodes", nodes: ["1", "3"] }),
+      edit({ op: "set_node", node: "0.0", key: "name", value: "inner" }),
+    ];
+    for (let i = 0; i < 20; i++) {
+      for (let done = false; !done;) {
+        const typed = new vscode.WorkspaceEdit();
+        typed.insert(uri, new vscode.Position(0, 0), `# typed ${i}\n`);
+        done = await vscode.workspace.applyEdit(typed);
+      }
+      await new Promise((later) => setTimeout(later, i));
+    }
+    assert.deepEqual((await Promise.all(asked)).slice(2), Array(6).fill(true));
+    assert.equal(
+      await textOf(uri),
+      [...Array(20).keys()].reduce((below, i) => `# typed ${i}\n${below}`, "") +
+        text.slice(0, text.indexOf("      - ")).replace("  x:", "  goal:") +
+        "      - Repeat: { num_cycles: 2, child: { AlwaysSuccess: { name: inner } } }\n" +
+        "      - AlwaysSuccess: { name: AlwaysSuccess_3 }\n" +
+        '      - positive: { x: "{flag}", name: first }\n',
+    );
+  });
+
+  test("what fw refuses leaves the file as it is and says why on the canvas, until the next edit takes", async () => {
+    const { uri, session } = await openTree(TREE);
+    await named(session);
+    const shown = () => session.probe({ action: "text", selector: "#edit-error" });
+    await session.add("Sequence", [0], 0);
+    await until("the reason", shown, (t) => String(t).includes("AlwaysSuccess is a leaf: it has no children"));
+    assert.equal(await textOf(uri), TREE);
+    await session.add("AlwaysFailure", [], 3);
+    await until("no reason", shown, (t) => t === null);
+    assert.equal(await textOf(uri), `${TREE}      - AlwaysFailure: { name: AlwaysFailure }\n`);
   });
 
   test("dragging a card moves it, its text kept; the properties panel sets a parameter", async () => {
@@ -1675,8 +1724,9 @@ root:
     await until(
       "refused",
       () => gs.probe({ action: "text", selector: "#edit-error" }),
-      (t) => /was not written: it exists/.test(String(t)),
+      (t) => /The tree was not made: .*fresh\.tree\.yaml is there already/.test(String(t)),
     );
+    assert.equal(fs.readFileSync(path.join(root, "graphs", "trees", "fresh.tree.yaml"), "utf8"), "version: 1\n");
     gs.ask = async () => "no/slash";
     await gs.probe({ action: "click", selector: "#new-block" });
     await until(
@@ -1703,8 +1753,8 @@ root:
     const prefix = path.join(root, "install");
     const built: string[][] = [];
     let installed: ReturnType<typeof installPackage> | undefined;
-    session.build = async (workspace, pkg) => {
-      built.push([workspace, pkg]);
+    session.build = async (project, workspace) => {
+      built.push([project, workspace]);
       installed = installPackage(prefix, "leaf_pkg", [
         manifestBlock("is_clear", "algorithm", { bt_kind: "condition" }),
       ]);
@@ -1761,7 +1811,7 @@ root:
           () => told.length,
           (n) => n === 1,
         );
-        assert.deepEqual(built, [[root, "leaf_pkg"]]);
+        assert.deepEqual(built, [[root, root]]);
         assert.match(offered[0]!, /is_clear is written\. Build leaf_pkg now\?/);
         assert.match(told[0]!, /is_clear is built: drag it from the palette/);
         await until(

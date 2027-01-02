@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { FwRun } from "./fw_process";
-import { fwRunProblem, readBuildProgress } from "./fw_process";
+import { fwRunProblem, readBuildProgress, runFw } from "./fw_process";
 import { exampleHint } from "./input_hint";
 import type { TypeRow } from "./new_block";
 import { buildNeeds, packageName, typeIdProblem, typeLabel } from "./new_block";
@@ -58,16 +58,21 @@ export async function pickTypeRow(title: string, types: TypeRow[], now?: string 
 
 export interface BuildSteps {
   root: string; // the project: its package.xml names the package
-  setupScript: string | null; // <workspace>/install/setup.bash: colcon runs in <workspace>
+  setupScript: string | null; // <workspace>/install/setup.bash: the build runs in <workspace>
   env: () => Promise<NodeJS.ProcessEnv | string>;
   firstEnv?: () => Promise<NodeJS.ProcessEnv | string>; // of a project never built: there is no setup script yet
   output: vscode.OutputChannel;
   confirmBuild: (message: string, actions: string[]) => Thenable<string | undefined>;
-  build: (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal) => Promise<FwRun>;
+  build: (root: string, workspace: string, env: NodeJS.ProcessEnv, signal: AbortSignal) => Promise<FwRun>;
   tell: (message: string) => void;
   openFile: (file: string) => Promise<void>;
   fail: (error: string) => void; // shown as the edit error
 }
+
+const buildArgs = (root: string, workspace: string) => ["build", "--root", root, "--workspace", workspace];
+
+export const runBuild: BuildSteps["build"] = (root, workspace, env, signal) =>
+  runFw(buildArgs(root, workspace), { cwd: workspace, env, signal, timeoutMs: BUILD_TIMEOUT_MS });
 
 // Only a file with nothing left to fill in, and only when asked: a build takes a while. True once it built.
 // added: what fw scaffold put in CMakeLists.txt and package.xml for it, said with the question
@@ -121,7 +126,7 @@ export async function buildProject(s: BuildSteps): Promise<boolean> {
   return buildPackage(pkg, s);
 }
 
-// colcon build of one package in the setup script's workspace, its output in "fw build"; true once it built
+// fw build of the project in the setup script's workspace, its output in "fw build"; true once it built
 async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
   // The first build makes the setup script, so it cannot start from it: ROS's own, when the window says which
   const first = s.setupScript !== null && s.firstEnv !== undefined && !fs.existsSync(s.setupScript);
@@ -131,7 +136,7 @@ async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
     return false;
   }
   const workspace = path.dirname(path.dirname(s.setupScript)); // <workspace>/install/setup.bash
-  s.output.appendLine(`$ cd ${workspace} && colcon build --packages-select ${pkg}`);
+  s.output.appendLine(`$ fw ${buildArgs(s.root, workspace).join(" ")}`);
   const started = Date.now();
   const seconds = () => Math.round((Date.now() - started) / 1000);
   const run = await vscode.window.withProgress(
@@ -148,14 +153,11 @@ async function buildPackage(pkg: string, s: BuildSteps): Promise<boolean> {
         if (more !== undefined) filled += more;
         progress.report({ message: `${seconds()} s${now ? ` · ${now.line}` : ""}`, increment: more });
       }, 1000);
-      return s.build(workspace, pkg, env, stop.signal).finally(() => clearInterval(tick));
+      return s.build(s.root, workspace, env, stop.signal).finally(() => clearInterval(tick));
     },
   );
   if (run.kind === "ended") s.output.append(run.stdout + run.stderr);
-  const why =
-    run.kind === "not_found"
-      ? "colcon is not on the PATH after sourcing the setup script"
-      : fwRunProblem(["build"], run);
+  const why = fwRunProblem(["build"], run);
   if (why !== null) {
     s.output.show(true);
     s.fail(`${pkg} did not build: ${why} (Output: fw build)`);

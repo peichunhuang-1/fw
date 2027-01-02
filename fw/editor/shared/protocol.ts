@@ -400,7 +400,7 @@ export type FromWebview =
   | { type: "openNode"; node: string }
   | { type: "configPin"; node: string } // a sub-graph instance's config pin: open its overrides, or create them
   | { type: "newBox" }
-  | { type: "build" } // colcon build of this project's package
+  | { type: "build" } // fw build of this project's package
   | { type: "openLive" } // the fw viewer's live window of this graph, while it runs
   // at: the middle of the canvas when it was pressed, where the block goes once built
   | { type: "newBlock"; at?: { x: number; y: number; box: string | null } | null }

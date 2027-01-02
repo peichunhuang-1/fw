@@ -100,6 +100,13 @@ if(TARGET yaml-cpp::yaml-cpp)
 else()
   set(FW_YAML_TARGET yaml-cpp)
 endif()
+# fw graph edit and fw tree edit: libyaml's parser says where a value ends and not only where it starts, which an edit
+# of a file's text needs (tools/fw/yaml_text.hpp)
+find_path(FW_LIBYAML_INCLUDE_DIR yaml.h)
+find_library(FW_LIBYAML_LIBRARY yaml)
+if(NOT FW_LIBYAML_INCLUDE_DIR OR NOT FW_LIBYAML_LIBRARY)
+  message(FATAL_ERROR "fw needs libyaml (fw graph edit): apt install libyaml-dev, or brew install libyaml")
+endif()
 # JSON that fw reads (src/json.hpp): nlohmann/json, header-only and included in .cpp files only, so nothing of it is in
 # fw's headers, its ABI or the .deb's Depends. 3.10.5 is Ubuntu 22.04's (nlohmann-json3-dev); macOS: brew
 find_package(nlohmann_json 3.10 QUIET)
@@ -219,14 +226,23 @@ add_executable(fw
   tools/fw/docs.cpp
   tools/fw/doctor.cpp
   tools/fw/explain.cpp
+  tools/fw/edit_operations.cpp
+  tools/fw/graph.cpp
+  tools/fw/graph_edit.cpp
+  tools/fw/tree.cpp
+  tools/fw/tree_edit.cpp
+  tools/fw/yaml_text.cpp
   tools/fw/packages.cpp
   tools/fw/pack.cpp
   tools/fw/robots.cpp
+  tools/fw/running.cpp
   tools/fw/sim_world.cpp
 )
 add_executable(fw::fw ALIAS fw)
 add_dependencies(fw fw_builtin_docs)
-target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET} ${FW_JSON_TARGET})
+target_link_libraries(fw PRIVATE fw_graph fw_bt_xml fw_rec fw_doc_engine ${FW_YAML_TARGET} ${FW_JSON_TARGET}
+  ${FW_LIBYAML_LIBRARY})
+target_include_directories(fw PRIVATE ${FW_LIBYAML_INCLUDE_DIR})
 target_compile_definitions(fw PRIVATE FW_VERSION="${PROJECT_VERSION}")
 # The base image fw new names: the release of this fw on the registry. FW_IMAGE_TAG is the version's tag
 # (docker/package.sh sets it for a pre-release, 0.2.0-rc.1); not a cached default, so a new version is not left behind
@@ -1138,6 +1154,21 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_job.py $<TARGET_FILE:fw>
                 $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_job_scratch)
       set_tests_properties(fw_job PROPERTIES TIMEOUT 300)
+      # fw graph: every operation, by the command line and as the editor asks for it
+      add_test(NAME fw_graph
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_graph.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_graph_scratch)
+      set_tests_properties(fw_graph PROPERTIES TIMEOUT 120)
+      # fw tree: the same for a behavior tree's file
+      add_test(NAME fw_tree
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_tree.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_tree_scratch)
+      set_tests_properties(fw_tree PROPERTIES TIMEOUT 120)
+      # fw ps, stop, stats, tap, crashes and build
+      add_test(NAME fw_running
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_running.py $<TARGET_FILE:fw>
+                $<TARGET_FILE:fw_container> ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_running_scratch)
+      set_tests_properties(fw_running PROPERTIES TIMEOUT 300)
       # What ros2 topic list and ros2 service list show of a running graph
       add_test(NAME ros_names
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_ros_names.py $<TARGET_FILE:fw>

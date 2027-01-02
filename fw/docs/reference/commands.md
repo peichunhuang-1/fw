@@ -44,6 +44,21 @@ fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--versio
 fw packages [--json]                            列出 AMENT_PREFIX_PATH 搜尋順序、已發現的 fw 套件、被遮蔽前綴與 ABI 狀態
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 將專案匯出成可 apt-get install 的 .deb（預設安裝於 /opt/ros/$ROS_DISTRO）
+fw build [--root <project>] [--workspace <dir>]  建置專案的套件（以 colcon build）
+fw graph new <graph> [--ros-distro <distro>]    寫出一張空的圖
+fw graph edit <graph> <operation> [<name>=<value>]...
+                                                修改圖檔，和編輯器的畫布做的一樣
+fw graph edit <graph> --ops <file | ->          一次做好幾個操作（JSON 陣列）：全部成功才寫檔
+fw graph edit <graph> --json                    給編輯器用：內容與操作從 stdin 讀，新的內容寫到 stdout
+fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]
+                                                把幾個 block 移進子圖檔，原位放上這個子圖
+fw graph operations [--json]                    列出所有操作與各自的參數
+fw tree new <tree>                              寫出一個空的樹檔
+fw tree edit <tree> <operation> [<name>=<value>]...
+                                                修改樹檔，和樹分頁做的一樣
+fw tree edit <tree> --ops <file | ->            一次做好幾個操作（JSON 陣列）：全部成功才寫檔
+fw tree edit <tree> --json                      給編輯器用：內容與操作從 stdin 讀，新的內容寫到 stdout
+fw tree operations [--json]                     列出所有操作與各自的參數
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 只檢查，不執行
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -52,6 +67,15 @@ fw explain <code> [--json] | fw explain --list [--json]
                                                 fw check 診斷碼（code）的成因、常見情境與最小修正範例
 fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 產生 launch 檔並執行
+fw ps [--json]                                  列出這台機器上執行中的圖與它們的框
+fw stop [<graph>] [--timeout <s>] [--no-wait]   停止執行中的圖，等同於在它的 fw launch 按 Ctrl-C
+fw stats [<graph>] [--box <box>] [--json]       執行中的圖每個埠與 topic 的頻率、筆數與遺失
+fw tap [<graph>]                                列出可以開 tap 的對象與目前的開關
+fw tap [<graph>] --output <block.port> | --trace <tree> | --key <tree>/<key> | --resource <name>
+       [--record on|off] [--publish on|off] [--period <n>ms|s]
+                                                開關執行中的 tap；不修改圖檔
+fw crashes [<graph>] [--json]                   框最近的崩潰
+fw crashes <graph> --clear                      清除這張圖的崩潰紀錄
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 看執行中的模擬世界，不啟動任何東西
 fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value>
@@ -80,6 +104,44 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `--target` 決定圖在哪裡執行（[模擬](../concepts/sim.md#執行)）：`real`（預設）在實體硬體上，`sim` 在模擬世界裡，驅動圖的 `robots:` 指名的機器人。世界裡有好幾台同種機器人時，用 `--instance` 指名其中一台，它覆寫 `robots:` 那一項的 `instance`。圖有 `sim:`，或有 block 綁定到世界時，才有 sim target。不寫 `--target` 時，`fw check` 檢查 real target，圖有 sim target 時也檢查 sim target，只有其中一個 target 才有的訊息前面標 `real target:` 或 `sim target:`，兩者都有的不標。對這種圖，`fw launch` 把兩者寫成 launch 檔參數 `target` 與 `instance` 的預設值。
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` 不啟動任何東西，看看執行中的模擬世界：它的名字、模式、機器人與 `/clock`（每秒幾次、與實際時間的比值）。給了圖時，還會跑框啟動前的同一套檢查，說明圖能不能在這個世界裡執行、會驅動哪一台機器人，以及圖綁定的每個 topic 世界有沒有在發布（感測器）或訂閱（致動器）。找不到世界時，會說明它是用哪個 `ROS_DOMAIN_ID` 與 RMW 找的。都沒問題時結束碼為 0。`--json` 給編輯器的 world 節點用。
+
+`fw ps`、`fw stop`、`fw stats`、`fw tap`、`fw crashes` 看與操作執行中的圖，和編輯器做的是同一件事。它們向 [`fw_agent`](../concepts/tools-agent.md#fw_agent) 詢問；除了讀取崩潰紀錄的 `fw crashes`，都不會為此啟動它。省略 `<graph>` 時指唯一在執行的那張圖；同時有好幾張在執行時，會列出它們並要求指名。
+
+- `fw stop` 對啟動這張圖的 `fw launch` 送 SIGINT，等所有框停下才返回；超過 `--timeout`（預設 60 秒）還沒停，結束碼為 1，但停止仍在進行。`--no-wait` 送出後就返回。由 `ros2 launch` 或 `fw_container` 直接啟動的框，`fw stop` 不會碰，會說明它們是哪些行程。
+- `fw stats` 取相隔一秒的兩次統計來算頻率；`--json` 輸出這兩次的原始內容。欄位的意義見[執行時的統計](../concepts/tools-agent.md#執行時的統計)。
+- `fw tap` 只影響這一次執行：沒有寫出的開關保持原狀，圖檔不變。要每次執行都有，寫在圖檔的 `taps:`（[tap](../concepts/recording.md#tap)）。`--record on` 需要框有 `tap_record: true`；資源要用 `--period` 說明多久取樣一次。
+
+`fw build` 在工作區執行 `colcon build --packages-select <套件>`，結束碼就是 colcon 的。工作區是專案往上最近一個有 `install/setup.bash` 的資料夾，都沒有時就是專案本身；`--workspace` 可以另外指定。建置之後仍要自己 `source install/setup.bash`，指令改不了呼叫它的 shell。
+
+`fw graph edit` 修改圖檔，和編輯器畫布做的是同一件事：畫布的每個修改都是呼叫它。它只改操作所指的那幾行，註解和其他內容的寫法不變。
+
+```bash
+fw graph edit graphs/nav.graph.yaml add_block name=plan kind=algorithm type=planner box=main
+fw graph edit graphs/nav.graph.yaml connect from=slam.pose to=plan.pose
+fw graph edit graphs/nav.graph.yaml set_queue block=plan port=pose depth=4 policy=drop_oldest
+fw graph edit graphs/nav.graph.yaml remove nodes=plan        # 連它的連線與 tap 一起
+```
+
+- `fw graph operations` 列出所有操作與各自的參數。清單寫成 `a,b`，對應寫成 `a=x,b=y`，連線寫成 `a.out->b.in`（在 shell 裡要加引號）。空的值（`policy=`）表示把這個設定從檔案拿掉。清單或對應裡的值本身有逗號時，要用 `--ops`。
+- `--ops <檔案>`（`-` 為 stdin）讀一個 JSON 陣列：`[{"op": "connect", "from": "slam.pose", "to": "plan.pose"}, ...]`。每個操作接著前一個的結果做；有一個被拒絕，檔案就維持原樣。
+- 它懂圖檔的寫法，不判斷圖合不合理：改完要執行 `fw check`。`*.subgraph.yaml` 也可以改；子圖檔沒有框，`port://<名稱>` 是它的埠。
+- `fw graph extract` 寫出 `graphs/subgraphs/<name>.subgraph.yaml`，跨越邊界的每條連線都經過一個埠；哪些埠是資源或服務，從已建置的套件得知。子圖自己的埠或 probe 所指的 block 不能再往下移。
+- 不會動到圖的 `.layout.json`：在畫布上，新的 block 自動排位置，改名的 block 會失去原本的位置。
+
+`fw tree edit` 以同樣的方式修改樹檔（`*.tree.yaml`），樹分頁的每個修改都是呼叫它：
+
+```bash
+fw tree new graphs/trees/patrol.tree.yaml
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=Sequence name=main          # 沒有 parent：它是根節點
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=GoTo parent=main
+fw tree edit graphs/trees/patrol.tree.yaml add_key section=inputs name=goal type=fw/bool mode=trigger depth=1
+fw tree edit graphs/trees/patrol.tree.yaml connect node=GoTo port=goal key=goal
+fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index=0
+```
+
+- 節點以名稱指定；沒有寫 `name:` 的節點，名稱和 `fw check` 給的相同（種類，重複時加上 `_2`、`_3`）。也可以用位置指定：`.` 是根節點，`0.2` 是它第一個子節點的第三個子節點。
+- 節點和鍵擁有自己行上的註解，以及緊接在上方的註解行：移動時跟著走，刪除時一起刪除。寫成 `{ }` 的節點要加入或拿掉子節點時，先展開成多行，子節點的寫法不變。
+- 改鍵的名稱時，宣告它的地方和每個用到它的節點一起改。內建節點必須有的鍵（例如 `SkipUnlessUpdated` 的 `entry`）不能拿掉，要先接到別的鍵。
 
 `fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡唯讀掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態，以及因為種類不認得而略過的感測器與致動器。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效（[模擬](../concepts/sim.md#機器人與世界)）。
 

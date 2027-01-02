@@ -61,60 +61,23 @@ import type {
 import { forTarget, runCheck, runGraphCheckFiles, runningPorts, runTreeCheck } from "./check";
 import { overridesTemplate } from "./config_overrides";
 import type { CppCompletion } from "./cpp_completion";
-import { fwRunProblem, lastLine, runFw } from "./fw_process";
-import type { EditResult, OnError, RosBound } from "./graph_edits";
+import { askFw } from "./edit_command";
+import { fwOnPath, fwRunProblem, lastLine, runFw } from "./fw_process";
+import { parseGraph, positionsOf } from "./graph_model";
+import type { GraphOperation, OnError } from "./graph_operations";
+import type { RosBound } from "./graph_reads";
 import {
-  addBlock,
-  addBox,
-  addEdge,
-  addGroup,
-  addProbeEntries,
-  addResource,
-  addSimBlock,
-  addSubgraphPort,
   boxNames,
   declaredNames,
-  dropProbeEntries,
-  dropSubgraphPortEnds,
-  emptyGraphText,
   freshName,
-  moveToBox,
-  nodeOf,
   PROBE_NAME,
   probesOf,
   recordersOf,
-  remove,
-  removeProbe,
-  rename,
-  renameBox,
-  renameProbe,
-  renameSubgraphPortEnds,
-  replaceBlock,
-  replaceRobot,
   rosBoundOf,
-  setBoxKey,
-  setEdgeQos,
-  setGroupBlocks,
-  setGroupKey,
-  setHardwareMap,
-  setInstance,
-  setOnError,
-  setPlayedFiles,
-  setQueue,
-  setResourceKey,
-  setRobot,
-  setRosKey,
-  setServiceOption,
-  setSimBinding,
-  setSimKey,
-  setSimTime,
-  setTap,
-  setTargets,
-  setTopicOptions,
+  simTimeOf,
   subgraphPortSide,
   tapsOf,
-} from "./graph_edits";
-import { parseGraph, PORT_SCHEME, positionsOf } from "./graph_model";
+} from "./graph_reads";
 import { GraphRun, projectRoot } from "./graph_run";
 import { groupNameProblem, groupProblem, intProblem, jitterProblem } from "./group_check";
 import { exampleHint } from "./input_hint";
@@ -137,7 +100,6 @@ import { readWorldProbe } from "./sim_world";
 import { isUnderProjectRoot, SpecClient } from "./spec_client";
 import type { SpecEditorManager, SpecEditorSession } from "./spec_editor";
 import { applySpecPlan, snapshotOpenProjectDocs } from "./spec_workspace_edit";
-import { extractSubgraph } from "./subgraph_extract";
 import {
   graphSubgraphs,
   installedPackageOf,
@@ -145,7 +107,7 @@ import {
   subgraphInstanceName,
   subgraphPaletteItems,
 } from "./subgraph_files";
-import { graphToSubgraph, isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
+import { isSubgraphFile, SUBGRAPH_BOX, subgraphToGraph } from "./subgraph_view";
 import { tabIcon } from "./tab_icon";
 import { inTestReach } from "./testing";
 import type { TreeEditor } from "./tree_editor";
@@ -221,7 +183,8 @@ function realPath(file: string): string {
 }
 
 // One document, however many tabs show it
-export class GraphSession extends CanvasSession<ToWebview> {
+export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
+  protected readonly editCommand = "graph";
   private groupPanels = new Map<string, vscode.WebviewPanel>(); // a group's own tab, by group; also in panels
   private problems: ToWebview = { type: "problems", problems: [], budget: null };
   private pendingLines: PendingLine[] = [];
@@ -500,14 +463,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.addFromPalette(m.item, m.box, m.x, m.y);
           break;
         case "connect":
-          if (this.subgraphMode && (m.from.startsWith(PORT_SCHEME) || m.to.startsWith(PORT_SCHEME)))
-            void this.connectPort(m.from, m.to);
-          else void this.edit((text) => addEdge(text, m.from, m.to));
+          void this.edit([{ op: "connect", from: m.from, to: m.to }]); // a sub-graph's port too, as port://<name>
           break;
         case "remove":
-          void this.edit((text) =>
-            this.removeFrom(text, { nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }),
-          );
+          void this.edit([{ op: "remove", nodes: m.nodes, edges: m.edges, boxes: m.boxes, groups: m.groups }]);
           break;
         case "newGroup":
           void this.newGroup(m.nodes);
@@ -543,7 +502,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.newBlock(m.at ?? null);
           break;
         case "renameBox":
-          void this.edit((text) => renameBox(text, m.from, m.to));
+          void this.edit([{ op: "rename_box", from: m.from, to: m.to }]);
           break;
         case "setBoxWorkers":
           void this.setBoxWorkers(m.box);
@@ -568,14 +527,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
         case "setTarget":
           this.setTarget(m.target);
           break;
-        case "bind": // a block only in the world goes with its last binding (setSimBinding)
-          void this.edit((text) => setSimBinding(text, m.node, m.port, m.resource));
+        case "bind": // a block only in the world goes with its last binding (bind_sim)
+          void this.edit([{ op: "bind_sim", block: m.node, port: m.port, resource: m.resource }]);
           break;
         case "mapHardware":
-          void this.edit((text) => setHardwareMap(text, m.node, m.field, m.entry));
+          void this.edit([{ op: "map_hardware", block: m.node, field: m.field, entry: m.entry }]);
           break;
         case "setTargets":
-          void this.edit((text) => setTargets(text, m.node, m.targets));
+          void this.edit([{ op: "set_targets", block: m.node, targets: m.targets }]);
           break;
         case "addRobot":
           void this.addRobot();
@@ -591,12 +550,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
           break;
         case "setInstance":
           // The world asked again at once, with the one chosen: it need not be saved for the node to stop asking
-          void this.edit((text) => setInstance(text, m.instance)).then((done) => {
+          void this.edit([{ op: "set_instance", instance: m.instance }]).then((done) => {
             if (done) void this.probeWorld(true);
           });
           break;
         case "setSimMode":
-          void this.edit((text) => setSimKey(text, "mode", m.mode === "realtime" ? null : m.mode));
+          void this.edit([{ op: "set_sim", key: "mode", value: m.mode === "realtime" ? null : m.mode }]);
           break;
         case "setStepTimeout":
           void this.setStepTimeout();
@@ -608,7 +567,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.writeAdapter(m.portType, m.msg);
           break;
         case "stop":
-          void this.run.stop(this.editor.boxesOf(this.doc.uri.fsPath));
+          void this.run.stop();
           break;
         case "refreshParams":
           this.refreshParams();
@@ -643,22 +602,22 @@ export class GraphSession extends CanvasSession<ToWebview> {
           void this.setOnError(m.node, m.value, m.backoff);
           break;
         case "setEdgeQos":
-          void this.edit((text) => setEdgeQos(text, m.from, m.to, { reliability: m.reliability, depth: m.depth }));
+          void this.edit([{ op: "set_edge_qos", from: m.from, to: m.to, reliability: m.reliability, depth: m.depth }]);
           break;
         case "setQueue":
-          void this.edit((text) => setQueue(text, m.node, m.port, m.queue));
+          void this.edit([{ op: "set_queue", block: m.node, port: m.port, ...(m.queue ?? { depth: null }) }]);
           break;
         case "setSimTime":
-          void this.edit((text) => setSimTime(text, m.on));
+          void this.edit([{ op: "set_sim_time", on: m.on }]);
           break;
         case "bindRos":
           void this.bindRos(m.node, m.name);
           break;
         case "setTopicOptions":
-          void this.edit((text) => setTopicOptions(text, m.node, m.port, m.change));
+          void this.edit([{ op: "set_topic_options", block: m.node, port: m.port, ...m.change }]);
           break;
         case "setServiceOption":
-          void this.edit((text) => setServiceOption(text, m.node, m.key, m.value));
+          void this.edit([{ op: "set_service_option", block: m.node, key: m.key, value: m.value }]);
           break;
         case "setResourceOption":
           void this.setResourceOption(m.resource, m.key);
@@ -729,50 +688,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
   // A right click on a port. The URI's node exists through the edge, so there is nothing else to add.
   // ---- A sub-graph file's ports: its boundary, drawn as port:// nodes ----
 
-  // What goes, and in a sub-graph the ports' ends that named it: a port:// node is the port, an edge to one is an end
-  private removeFrom(
-    text: string,
-    what: { nodes: string[]; edges: { from: string; to: string }[]; boxes?: string[]; groups?: string[] },
-  ): EditResult {
-    if (!this.subgraphMode) return remove(text, what);
-    const isPort = (n: string) => n.startsWith(PORT_SCHEME);
-    const portName = (n: string) => n.slice(PORT_SCHEME.length);
-    const ports = new Set(what.nodes.filter(isPort).map(portName));
-    const portEdges = what.edges.filter((e) => isPort(e.from) || isPort(e.to));
-    const nodes = what.nodes.filter((n) => !isPort(n));
-    const rest = remove(text, { ...what, nodes, edges: what.edges.filter((e) => !portEdges.includes(e)) });
-    if ("error" in rest) return rest;
-    const going = new Set(nodes);
-    const ends = dropSubgraphPortEnds(
-      rest.text,
-      (_side, name, end) =>
-        ports.has(name) ||
-        going.has(nodeOf(end)) ||
-        portEdges.some(
-          (e) => (portName(e.from) === name && e.to === end) || (portName(e.to) === name && e.from === end),
-        ),
-    );
-    if ("error" in ends) return ends;
-    return dropProbeEntries(ends.text, (entry) => going.has(beforeFirst(entry, "."))); // a probe's taps go with their block
-  }
-
-  // A line drawn from a port:// node to an inner port: one more block that input feeds (an output names one)
-  private async connectPort(from: string, to: string) {
-    const fromPort = from.startsWith(PORT_SCHEME);
-    const name = (fromPort ? from : to).slice(PORT_SCHEME.length);
-    const end = fromPort ? to : from;
-    await this.edit((text) => {
-      const side = subgraphPortSide(text, name);
-      if (side === null) return { error: `the sub-graph has no port '${name}'` };
-      if (fromPort !== ["inputs", "resources", "serves"].includes(side))
-        return {
-          error: `port '${name}' is one of the sub-graph's ${side}: ${fromPort ? "it takes data out of a block, it does not give any" : "it feeds blocks, nothing feeds it"}`,
-        };
-      if (!fromPort) return { error: `an output port names one inner port: '${name}' has one already` };
-      return addSubgraphPort(text, side, name, end);
-    });
-  }
-
   // Expose: an inner block's port becomes one of the sub-graph's (its name asked for, the port's own offered)
   async exposePort(node: string, port: string, side: "in" | "out") {
     if (!this.subgraphMode)
@@ -803,7 +718,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       )
     )?.trim();
     if (!name) return;
-    await this.edit((text) => addSubgraphPort(text, portSide, name, `${node}.${port}`));
+    await this.edit([{ op: "add_port", side: portSide, name, end: `${node}.${port}` }]);
   }
 
   async connectUri(node: string, port: string, side: "in" | "out") {
@@ -835,7 +750,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (!uriText.includes("://"))
       return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
     const ours = `${node}.${port}`;
-    await this.edit((text) => (side === "in" ? addEdge(text, uriText, ours) : addEdge(text, ours, uriText)));
+    await this.edit([
+      side === "in" ? { op: "connect", from: uriText, to: ours } : { op: "connect", from: ours, to: uriText },
+    ]);
   }
 
   // The project's files an input can read, as URIs: config/'s .yaml files (config://<path>) and state/'s files
@@ -935,7 +852,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     } catch (e) {
       return this.tell(`Could not write config/${rel}: ${String(e)}`);
     }
-    if (await this.edit((t) => addEdge(t, `config://${rel}`, `${node}.config`))) await this.openFile(fileOf(rel));
+    if (await this.edit([{ op: "connect", from: `config://${rel}`, to: `${node}.config` }]))
+      await this.openFile(fileOf(rel));
   }
 
   async openNode(node: string) {
@@ -1081,12 +999,6 @@ export class GraphSession extends CanvasSession<ToWebview> {
   protected override viewText(): string {
     return this.subgraphMode ? subgraphToGraph(this.doc.getText()) : this.doc.getText();
   }
-  protected override toFile(text: string): EditResult {
-    if (!this.subgraphMode) return { text };
-    const back = graphToSubgraph(text);
-    return typeof back === "string" ? { text: back } : back;
-  }
-
   protected reparse() {
     const text = this.viewText();
     // A sub-graph's own relative references are looked for next to it first, as fw does
@@ -1364,14 +1276,12 @@ export class GraphSession extends CanvasSession<ToWebview> {
           )?.trim()
         : picked;
     if (!name) return;
-    await this.edit((text) => addProbeEntries(text, name, entries));
+    await this.edit([{ op: "add_probe", probe: name, entries }]);
   }
 
   async dropFromProbe(probe: string, entry: string | null) {
     if (this.viewOnly !== null) return this.tell(this.viewOnly);
-    await this.edit((text) =>
-      entry === null ? removeProbe(text, probe) : dropProbeEntries(text, (e) => e === entry, probe),
-    );
+    await this.edit([{ op: "drop_probe", probe, entry }]);
   }
 
   async renameProbeAsked(probe: string) {
@@ -1385,7 +1295,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       )
     )?.trim();
     if (!to || to === probe) return;
-    await this.edit((text) => renameProbe(text, probe, to));
+    await this.edit([{ op: "rename_probe", from: probe, to }]);
   }
 
   // Make probe from selection…: every output of the chosen blocks, and a behavior block's trace
@@ -1435,7 +1345,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         return false;
       }
     }
-    const done = await this.edit((text) => setTap(text, kind, ref, which, on, period));
+    const done = await this.edit([{ op: "set_tap", kind, ref, switch: which, on, period }]);
     if (!done) this.post(this.fileTapsMessage());
     return done;
   }
@@ -1478,18 +1388,21 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (cpu === undefined || (cpu !== "" && intProblem(cpu, 0, null))) return;
     // In the order of the file, which is the order the canvas lists them in; a cycle's own order comes from the connections
     const ordered = graph.blocks.map((b) => b.id).filter((id) => nodes.includes(id));
-    await this.edit((text) =>
-      addGroup(text, name, ordered, {
+    await this.edit([
+      {
+        op: "add_group",
+        name,
+        blocks: ordered,
         period,
-        jitterWarn: jitter === "" ? null : jitter,
-        rtPriority: rt === "" ? null : Number(rt),
+        jitter_warn: jitter === "" ? null : jitter,
+        rt_priority: rt === "" ? null : Number(rt),
         cpu: cpu === "" ? null : Number(cpu),
-      }),
-    );
+      },
+    ]);
   }
 
   // Extract to Subgraph…: the chosen blocks of one box go into graphs/subgraphs/<name>.subgraph.yaml,
-  // and the graph places it once in their stead, every crossing connection through a port (subgraph_extract.ts)
+  // and the graph places it once in their stead, every crossing connection through a port (fw graph extract)
   async extractSubgraph(nodes: string[]) {
     const graph = this.lastGraph;
     if (!graph) return;
@@ -1521,11 +1434,20 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const taken = declaredNames(this.viewText());
     for (const b of blocks) taken.delete(b);
     const instance = subgraphInstanceName(ref, taken);
-    const roleOf = (block: string, port: string) => {
-      const b = graph.blocks.find((x) => x.id === block);
-      return [...(b?.inputs ?? []), ...(b?.outputs ?? [])].find((p) => p.name === port)?.role ?? null;
-    };
-    const out = extractSubgraph(this.viewText(), blocks, instance, ref, roleOf, description);
+    // The ports that are not data, which fw asks the packages for and the canvas knows already
+    const roles = Object.fromEntries(
+      graph.blocks.flatMap((b) =>
+        [...b.inputs, ...b.outputs].flatMap((p) => (p.role ? [[`${b.id}.${p.name}`, p.role] as const] : [])),
+      ),
+    );
+    await this.edited();
+    const from = this.doc.getText();
+    const out = await askFw<{ text: string; subgraph: string }>(
+      ["graph", "extract", path.basename(this.doc.uri.fsPath)],
+      path.dirname(this.doc.uri.fsPath),
+      { text: from, blocks, instance, ref, roles, description },
+      await this.editor.editEnv(this.doc.uri),
+    );
     if ("error" in out) return this.post({ type: "editResult", error: `Extract to Subgraph: ${out.error}` });
     const file = fileOf(name);
     try {
@@ -1537,7 +1459,11 @@ export class GraphSession extends CanvasSession<ToWebview> {
         error: `Extract to Subgraph: cannot write ${file}: ${e instanceof Error ? e.message : String(e)}`,
       });
     }
-    if (!(await this.edit(() => ({ text: out.graph })))) {
+    if (
+      !(await this.edit((now) =>
+        now === from ? { text: out.text } : { error: "Extract to Subgraph: the graph changed meanwhile: do it again" },
+      ))
+    ) {
       fs.rmSync(file, { force: true }); // the graph did not change: nothing refers to the file
       return;
     }
@@ -1547,11 +1473,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   // Dragged into a group, or out of theirs (group null). Joining is checked as the whole group would be.
   async groupMembers(nodes: string[], group: string | null) {
+    await this.edit(() => this.groupMembersNow(nodes, group)); // the whole list is written
+  }
+  private groupMembersNow(nodes: string[], group: string | null): GraphOperation[] | { error: string } {
     const graph = this.lastGraph;
-    if (!graph) return;
+    if (!graph) return [];
     const leaving = graph.groups.filter((g) => g.id !== group && g.blocks.some((b) => nodes.includes(b)));
     const target = group === null ? null : graph.groups.find((g) => g.id === group);
-    if (group !== null && !target) return;
+    if (group !== null && !target) return { error: `There is no group ${group} any more` };
     if (target) {
       const after = [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))];
       const others = {
@@ -1561,22 +1490,20 @@ export class GraphSession extends CanvasSession<ToWebview> {
         ),
       };
       const problem = groupProblem(others, after, target.id);
-      if (problem) return this.post({ type: "editResult", error: `Not in ${target.id}: ${problem}` });
+      if (problem) return { error: `Not in ${target.id}: ${problem}` };
     }
-    await this.edit((text) => {
-      let now = text;
-      for (const g of leaving) {
-        const r = setGroupBlocks(
-          now,
-          g.id,
-          g.blocks.filter((b) => !nodes.includes(b)),
-        );
-        if ("error" in r) return r;
-        now = r.text;
-      }
-      if (!target) return { text: now };
-      return setGroupBlocks(now, target.id, [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))]);
-    });
+    const ops: GraphOperation[] = leaving.map((g) => ({
+      op: "set_group_blocks",
+      group: g.id,
+      blocks: g.blocks.filter((b) => !nodes.includes(b)),
+    }));
+    if (target)
+      ops.push({
+        op: "set_group_blocks",
+        group: target.id,
+        blocks: [...target.blocks, ...nodes.filter((n) => !target.blocks.includes(n))],
+      });
+    return ops;
   }
 
   async setGroup(group: string, key: "period" | "jitter_warn" | "rt_priority" | "cpu") {
@@ -1621,7 +1548,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       )
     )?.trim();
     if (v === undefined || (v === "" && !ask.optional) || (v !== "" && ask.problem(v))) return;
-    await this.edit((text) => setGroupKey(text, group, key, v === "" ? null : v));
+    await this.edit([{ op: "set_group", group, key, value: v === "" ? null : v }]);
   }
 
   // A box's workers, from the thread count in its header
@@ -1637,7 +1564,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     const problem = (x: string) => (x.trim() === "" ? null : intProblem(x, 1, null));
     const v = (await this.ask(`The threads that run ${box}'s handlers (workers; empty: 2)`, "4", problem, now))?.trim();
     if (v === undefined || problem(v)) return;
-    await this.edit((text) => setBoxKey(text, box, "workers", v === "" ? null : v));
+    await this.edit([{ op: "set_box", box, key: "workers", value: v === "" ? null : v }]);
   }
 
   // In lockstep, how long a box waits for a step's data before it goes on without them (sim: step_timeout; empty: 2s)
@@ -1653,28 +1580,14 @@ export class GraphSession extends CanvasSession<ToWebview> {
       )
     )?.trim();
     if (v === undefined || problem(v)) return;
-    await this.edit((text) => setSimKey(text, "step_timeout", v === "" ? null : v));
+    await this.edit([{ op: "set_sim", key: "step_timeout", value: v === "" ? null : v }]);
   }
 
   // A group runs in one box: what moves to another leaves its group (fw check would refuse it there)
   private async moveBlocksToBox(nodes: string[], box: string) {
     const leaving = (this.lastGraph?.groups ?? []).filter((g) => g.blocks.some((b) => nodes.includes(b)));
-    await this.edit((text) => {
-      const moved = moveToBox(text, nodes, box);
-      if ("error" in moved) return moved;
-      let now = moved.text;
-      for (const g of leaving) {
-        const r = setGroupBlocks(
-          now,
-          g.id,
-          g.blocks.filter((b) => !nodes.includes(b)),
-        );
-        if ("error" in r) return r;
-        now = r.text;
-      }
-      return { text: now };
-    });
-    if (leaving.length > 0)
+    const done = await this.edit([{ op: "move_to_box", nodes, box }]);
+    if (done && leaving.length > 0)
       this.tell(`Moved to ${box}, so out of ${leaving.map((g) => g.id).join(", ")}: a group runs in one box.`);
   }
 
@@ -1691,7 +1604,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         )?.trim() ?? null;
       if (!backoff || periodProblem(backoff)) return;
     }
-    await this.edit((text) => setOnError(text, node, value, backoff));
+    await this.edit([{ op: "set_on_error", block: node, value, backoff }]);
   }
 
   // A resource's option from its details (resources.md): each asked as it is written. A value left empty takes it
@@ -1774,11 +1687,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
         error: `'${key}' is not an option the canvas sets: change it in the text`,
       });
     }
-    await this.edit((text) => {
-      let out: EditResult = { text };
-      for (const [k, v] of sets) if (!("error" in out)) out = setResourceKey(out.text, name, k, v);
-      return out;
-    });
+    await this.edit(sets.map(([key, value]) => ({ op: "set_resource", resource: name, key, value })));
   }
 
   private tapsMessage(failed: string | null): ToWebview {
@@ -2111,11 +2020,18 @@ export class GraphSession extends CanvasSession<ToWebview> {
       };
     }
     const r = robot;
-    const done = await this.edit((text) =>
+    const done = await this.edit([
       has
-        ? replaceRobot(text, r.kind, r.dir, r.instance)
-        : setRobot(text, r.instance ?? r.kind, r.kind, r.dir, r.instance, r.mode),
-    );
+        ? { op: "replace_robot", kind: r.kind, path: r.dir, instance: r.instance }
+        : {
+            op: "add_robot",
+            name: r.instance ?? r.kind,
+            kind: r.kind,
+            path: r.dir,
+            instance: r.instance,
+            sim_mode: r.mode,
+          },
+    ]);
     if (done && chosen.startsWith("world:")) this.setTarget("sim");
     return Boolean(done);
   }
@@ -2292,26 +2208,42 @@ export class GraphSession extends CanvasSession<ToWebview> {
       )
     )?.trim();
     if (!port) return;
-    const name = freshName(last, declaredNames(this.viewText()));
-    this.placeNew(name, at.x, at.y);
     const inBox = box;
     // From the running world, into a graph with no robots: yet: the robot comes along
     const live = this.worldLive.live;
     const robot = live?.found ? this.robotFromWorld(live.instance) : null;
-    if (
-      await this.edit((text) => {
-        const r = addSimBlock(text, inBox, name, port, resource);
-        return "error" in r || !robot ? r : setRobot(r.text, robot.name, robot.kind, robot.dir, live!.instance);
-      })
-    )
-      this.post({ type: "renameNow", node: name });
+    const along: GraphOperation[] = robot
+      ? [{ op: "add_robot", name: robot.name, kind: robot.kind, path: robot.dir, instance: live!.instance }]
+      : [];
+    await this.addNew(
+      (taken) => freshName(last, taken),
+      at,
+      (name) => [{ op: "add_sim_block", box: inBox, name, port, resource }, ...along],
+    );
+  }
+
+  // Something new, named when its turn comes: of several asked for at once, each sees the ones before. Its name can be
+  // typed over at once
+  private async addNew(
+    nameFrom: (taken: Set<string>) => string,
+    at: { x: number; y: number },
+    add: (name: string) => GraphOperation[],
+    played = false,
+  ) {
+    let name = "";
+    const change = () => {
+      const now = nameFrom(declaredNames(this.viewText()));
+      if (name && name !== now) this.unplace(name); // the text changed since it was chosen
+      name = now;
+      this.placeNew(name, at.x, at.y);
+      return add(name);
+    };
+    if (await (played ? this.editPlayed(change) : this.edit(change))) this.post({ type: "renameNow", node: name });
   }
 
   // What to run fw with, or why it cannot run
-  private async fwEnv(): Promise<NodeJS.ProcessEnv | string> {
-    const script = this.editor.setupScript(this.doc.uri);
-    const env = script === null ? null : await this.editor.env.get(script);
-    return env?.env ?? env?.failure ?? "fw.setupScript is relative and this file is outside the workspace folders";
+  private fwEnv(): Promise<NodeJS.ProcessEnv | string> {
+    return this.editor.fwEnv(this.doc.uri);
   }
 
   // fw itself, from the graph's folder; what it printed, or why not. An error of its own is all its "error:" lines.
@@ -2356,7 +2288,8 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (typeof trees === "string")
       return this.post({ type: "editResult", error: `The tree files were not read: ${trees}` });
     const chosen = await this.pickBlock(`Replace ${node}`, replaceCandidates(graph, manifest, node, trees));
-    if (chosen && chosen.why === null) await this.edit((text) => replaceBlock(text, node, chosen.key, chosen.name));
+    if (chosen && chosen.why === null)
+      await this.edit([{ op: "replace_block", block: node, kind: chosen.key, type: chosen.name }]);
   }
 
   // Every tree file's interface, from fw check --tree with the unsaved text of the open ones; or why not
@@ -2383,7 +2316,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   private wireSpecSession(session: SpecEditorSession): SpecEditorSession {
     session.confirmBuild = (m, actions) => this.confirmBuild(m, actions);
-    session.build = (w, pkg, env, signal) => this.build(w, pkg, env, signal);
+    session.build = (r, w, env, signal) => this.build(r, w, env, signal);
     session.tell = (m) => this.tell(m);
     session.openFile = async (f, line) => {
       await this.openFile(f, line);
@@ -2600,12 +2533,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
     }
   }
 
-  // A project never built has no install/setup.bash to start from: ROS's own, of the distro this window was started
-  // in. Nothing is looked for elsewhere: without ROS_DISTRO the first build is a terminal's.
-  rosSetupScript = (): string | null =>
-    process.env.ROS_DISTRO ? `/opt/ros/${process.env.ROS_DISTRO}/setup.bash` : null;
+  // A project never built has no install/setup.bash to start from: the window's ROS
   private async firstBuildEnv(): Promise<NodeJS.ProcessEnv | string> {
-    const script = this.rosSetupScript();
+    const script = this.editor.rosSetupScript();
     if (script === null)
       return "the project was never built, and this window has no ROS_DISTRO to find ROS by: run colcon build once in a terminal where ROS is sourced";
     const env = await this.editor.env.get(script);
@@ -2620,7 +2550,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
       firstEnv: () => this.firstBuildEnv(),
       output: this.editor.buildOutput,
       confirmBuild: (m, actions) => this.confirmBuild(m, actions),
-      build: (w, pkg, env, signal) => this.build(w, pkg, env, signal),
+      build: (r, w, env, signal) => this.build(r, w, env, signal),
       tell: (m) => this.tell(m),
       openFile: (f) => this.openFile(f),
       fail: (error) => this.post({ type: "editResult", error }),
@@ -2654,13 +2584,9 @@ export class GraphSession extends CanvasSession<ToWebview> {
         error: `'${name}' cannot be a tree file's name: letters, digits, _ and -`,
       });
     const file = path.join(projectRoot(this.doc.uri.fsPath), "graphs", "trees", name + TREE_SUFFIX);
-    try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, "version: 1\n", { flag: "wx" }); // its root comes from the palette
-    } catch (e) {
-      const why = (e as NodeJS.ErrnoException).code === "EEXIST" ? "it exists" : (e as Error).message;
-      return this.post({ type: "editResult", error: `The tree file ${file} was not written: ${why}` });
-    }
+    // Its root comes from the palette
+    const why = await this.editor.newFile(["tree", "new", file], file);
+    if (why !== null) return this.post({ type: "editResult", error: `The tree was not made: ${why}` });
     this.post({ type: "editResult", error: null });
     await vscode.commands.executeCommand("vscode.openWith", vscode.Uri.file(file), TREE_VIEW_TYPE);
   }
@@ -2696,7 +2622,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
 
   private async newBox() {
     const name = (await this.ask("The name of the new box", "sensing"))?.trim();
-    if (name) await this.edit((text) => addBox(text, name));
+    if (name) await this.edit([{ op: "add_box", name }]);
   }
 
   // Dropped in a box, it goes there. Outside of them nothing says which, so it is a new box: main if it is the first,
@@ -2706,6 +2632,7 @@ export class GraphSession extends CanvasSession<ToWebview> {
     let box = dropped;
     let newBox = box === null;
     if (box === null) {
+      await this.edited(); // the one dropped before may have made the first box
       const boxes = boxNames(this.viewText());
       const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxes);
       if (chosen === undefined) return;
@@ -2716,31 +2643,42 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (!box) return;
       newBox = boxes.length === 0 || chosen === NEW_ONE;
     }
-    const taken = declaredNames(this.viewText());
-    const name =
+    const inBox = box;
+    const nameFrom = (taken: Set<string>) =>
       item.key === "tree"
         ? (treeBlockName(item.name, taken) ?? freshName(path.posix.basename(item.name, ".tree.yaml"), taken))
         : item.key === "subgraph"
           ? subgraphInstanceName(item.name, taken) // drive_loop, drive_loop_2, ...
           : freshName(item.name, taken);
     if (item.key !== "resource") {
-      const bind = item.key === "ros" || item.key === "driver" ? await this.askRosBinding(item.name, name) : null;
+      const bind =
+        item.key === "ros" || item.key === "driver"
+          ? await this.askRosBinding(item.name, nameFrom(declaredNames(this.viewText())))
+          : null;
       if (bind === undefined) return;
-      this.placeNew(name, x, y);
-      const add = (text: string) => addBlock(text, box, name, item.key, item.name, newBox, bind);
-      if (await (bind?.files ? this.editPlayed(add) : this.edit(add))) this.post({ type: "renameNow", node: name });
-      return;
+      const binding = bind && {
+        files: bind.files,
+        topics: Object.fromEntries(bind.topics),
+        service: bind.service?.name,
+        timeout: bind.service?.timeout || undefined,
+      };
+      const kind = item.key;
+      const add = (name: string): GraphOperation[] => [
+        { op: "add_block", box: inBox, name, kind, type: item.name, new_box: newBox, ...binding },
+      ];
+      return this.addNew(nameFrom, { x, y }, add, !!bind?.files);
     }
-    let value = `type: ${item.name}`;
+    let what: { type: string } | { plugin: string } = { type: item.name };
     if (item.name === FILE_RESOURCE) {
       // a file is declared by where it is
       const uri = await this.ask("The file this resource opens", "data://maps/site.db");
       if (!uri) return;
-      value = `plugin: ${JSON.stringify(uri.trim())}`;
+      what = { plugin: uri.trim() };
     }
-    this.placeNew(name, x, y);
-    if (await this.edit((text) => addResource(text, box, name, value, newBox)))
-      this.post({ type: "renameNow", node: name });
+    const add = (name: string): GraphOperation[] => [
+      { op: "add_resource", box: inBox, name, ...what, new_box: newBox },
+    ];
+    return this.addNew(nameFrom, { x, y }, add);
   }
 
   // A ROS boundary block is nothing until it is bound: asked as it is dropped, like a file resource's URI, so that it
@@ -2945,12 +2883,10 @@ export class GraphSession extends CanvasSession<ToWebview> {
     if (type && rosNeeds(type).file) {
       const play = await this.askPlayed(node, type, bound, missing ? null : (keys[0] ?? null));
       if (!play) return;
-      await this.editPlayed((text) => {
-        let out: EditResult = play.files?.length ? setPlayedFiles(text, node, play.files) : { text };
-        for (const [port, topic] of play.topics)
-          if (!("error" in out)) out = setRosKey(out.text, node, "topics", port, topic);
-        return out;
-      });
+      const ops: GraphOperation[] = play.files?.length ? [{ op: "set_files", block: node, files: play.files }] : [];
+      for (const [port, topic] of play.topics)
+        ops.push({ op: "set_ros", block: node, map: "topics", key: port, value: topic });
+      await this.editPlayed(ops);
       return;
     }
     const values: [RosKey, string][] = [];
@@ -2973,34 +2909,28 @@ export class GraphSession extends CanvasSession<ToWebview> {
       if (!v?.trim() || problem(v)) return; // a cancel: nothing is written
       values.push([k, v.trim()]);
     }
-    await this.edit((text) => {
-      let out: EditResult = { text };
-      for (const [k, v] of values)
-        if (!("error" in out) && k.map !== "file") out = setRosKey(out.text, node, k.map, k.key, v);
-      return out;
-    });
+    await this.edit(
+      values.flatMap(([k, value]): GraphOperation[] =>
+        k.map === "file" ? [] : [{ op: "set_ros", block: node, map: k.map, key: k.key, value }],
+      ),
+    );
   }
 
   // An edit of what an mcap driver plays, with the sim time such a graph must have: said, as it is the whole graph's
-  private async editPlayed(change: (text: string) => EditResult): Promise<boolean> {
-    let clock = false;
-    const done = await this.edit((text) => {
-      const out = change(text);
-      if (this.subgraphMode || "error" in out) return out;
-      const timed = setSimTime(out.text);
-      clock = "text" in timed && timed.text !== out.text;
-      return timed;
+  private async editPlayed(ops: GraphOperation[] | (() => GraphOperation[])): Promise<boolean> {
+    if (this.subgraphMode) return this.edit(ops);
+    let before = false;
+    const done = await this.edit(() => {
+      before = simTimeOf(this.viewText());
+      return [...(Array.isArray(ops) ? ops : ops()), { op: "set_sim_time", on: true }];
     });
-    if (done && clock) this.tell("use_sim_time: true is written too: the graph's clock is the recording's");
+    if (done && !before) this.tell("use_sim_time: true is written too: the graph's clock is the recording's");
     return done;
   }
 
   private async renameNode(from: string, to: string) {
     const moved = this.layout[from] ?? (this.lastGraph ? positionsOf(this.lastGraph)[from] : undefined);
-    const done = await this.edit((text) => {
-      const renamed = rename(text, from, to);
-      return this.subgraphMode && !("error" in renamed) ? renameSubgraphPortEnds(renamed.text, from, to) : renamed;
-    });
+    const done = await this.edit([{ op: "rename", from, to }]);
     if (done && moved && from !== to) {
       this.renamePlace(from, to, moved);
       this.keepLayout();
@@ -3435,11 +3365,35 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     if (this.sessions.size === 0) this.agent.close();
   }
 
+  // What to run fw with for a file, or why it cannot run
+  async fwEnv(uri: vscode.Uri): Promise<NodeJS.ProcessEnv | string> {
+    const script = this.setupScript(uri);
+    const env = script === null ? null : await this.env.get(script);
+    return env?.env ?? env?.failure ?? "fw.setupScript is relative and this file is outside the workspace folders";
+  }
+  // ROS's own setup script, of the distro this window was started in. Nothing is looked for elsewhere: without
+  // ROS_DISTRO the first build is a terminal's.
+  rosSetupScript = (): string | null =>
+    process.env.ROS_DISTRO ? `/opt/ros/${process.env.ROS_DISTRO}/setup.bash` : null;
+  // What to run fw with to change a file, or why it cannot run. That needs nothing the project builds, so a project
+  // never built, or one whose setup script fails, has the window's ROS, or the window's own environment
+  async editEnv(uri: vscode.Uri): Promise<NodeJS.ProcessEnv | string> {
+    const own = await this.fwEnv(uri);
+    if (typeof own !== "string") return own;
+    const ros = this.rosSetupScript();
+    const env = (ros === null ? null : (await this.env.get(ros)).env) ?? process.env;
+    return fwOnPath(env) === null ? own : env;
+  }
+
   // Lasts as long as the window, tab or no tab: what it started goes on without one
   runFor(file: string): GraphRun {
     let run = this.runs.get(file);
     if (!run) {
-      run = new GraphRun(file, () => this.runEvents.fire(run!));
+      run = new GraphRun(
+        file,
+        () => this.fwEnv(vscode.Uri.file(file)),
+        () => this.runEvents.fire(run!),
+      );
       this.runs.set(file, run);
     }
     return run;
@@ -3544,9 +3498,18 @@ export class GraphEditor implements vscode.CustomTextEditorProvider {
     const name = (await this.askGraphName((v) => graphNameProblem(root, v)))?.trim();
     if (!name) return;
     const uri = vscode.Uri.file(path.join(root, "graphs", name + ".graph.yaml"));
-    await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(uri.fsPath)));
-    await vscode.workspace.fs.writeFile(uri, Buffer.from(emptyGraphText(distro.trim()), "utf8"));
+    const why = await this.newFile(["graph", "new", uri.fsPath, "--ros-distro", distro.trim()], uri.fsPath);
+    if (why !== null) {
+      void vscode.window.showErrorMessage(`The graph was not made: ${why}`);
+      return;
+    }
     await vscode.commands.executeCommand("vscode.openWith", uri, VIEW_TYPE);
+  }
+
+  // fw graph new and fw tree new; null: the file is made, else why not
+  async newFile(args: string[], file: string): Promise<string | null> {
+    const env = await this.editEnv(vscode.Uri.file(file));
+    return typeof env === "string" ? env : fwRunProblem(args, await runFw(args, { cwd: projectRoot(file), env }));
   }
 
   resolveCustomTextEditor(doc: vscode.TextDocument, panel: vscode.WebviewPanel): void {

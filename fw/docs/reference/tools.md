@@ -72,19 +72,19 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 建立控制迴圈的 group | 選取 group 的成員（device 與 algorithm），右鍵或工具列的 `New group`，回答名稱、週期與選填的設定；不能組成 group 時立即說明原因。group 在圖上收合成一個節點：拖曳它一起移動成員，把 block 拖到它上面即加入，點它開啟詳情面板，雙擊開啟只有成員的分頁，在那裡的詳情面板按 `Take out` 移出，按 Ctrl+S（Cmd+S）儲存整張圖（[控制迴圈](../concepts/control-loop.md#在編輯器裡建立)） |
 | 加入行為樹 | 面板的「tree」一組列出 `graphs/` 下的樹檔，拖入框內。雙擊 tree block 開啟樹分頁 |
 | 檢視問題 | Problems 面板，或畫布右上角的問題清單 |
-| 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端 |
+| 啟動與停止 | 工具列的 Run 與 Stop，輸出顯示於下方的終端。在終端機以 `fw launch` 啟動的圖，也能在這裡 Stop；反過來 `fw stop` 也能停下從這裡 Run 的圖 |
 | 統計與 tap | 執行中點選 block，在右上的詳情面板查看各埠的速率與筆數並開關 tap；滑鼠停在連線上可看它的速率。連線變色表示丟過資料 |
 | 參數與崩潰紀錄 | 工具列的參數面板與崩潰清單 |
 | 設定輸入的佇列 | 選取 block，在詳情面板的 **Inputs** 修改深度與策略：寫入圖的 `queue:`，`Default` 將它移除（[佇列](../concepts/algorithm-function.md#佇列)） |
 | 設定 ROS 的 topic 與 service | 選取 ROS 邊界 block：詳情面板列出它的 topic 或 service，`Change…` 改名稱，選項在名稱下面：topic 的 `stamp`、`reliability`、`depth`、`durability`；TF 輸出的 `/tf` 或 `/tf_static`；由外部呼叫的 service 的 `timeout` 與 `max_inflight`。和預設值相同的不寫進圖檔（[ROS topic](../concepts/boxes-ros.md#ros-topic)） |
 | 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
 | 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）：詢問框的 `workers`（留空：2） |
-| 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：對專案的套件執行 `colcon build`，輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
+| 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：執行 `fw build`（對專案的套件執行 `colcon build`），輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
 
 畫布與文字是同一份檔案的兩種檢視，版面另存於 `<圖>.layout.json`，Real 與 Sim 各一份（Sim 的在 `sim` 一節，和 Real 相同時不寫），建議納入版本控制。執行中修改圖不會生效，畫布會提示目前執行的不是這份內容，需要重新 Run。block 的埠宣告在 C++ 原始碼中，不在圖檔裡：以 `Edit block…` 修改，重新建置後畫布才會改變。
 
-`*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。樹的介面可以完全在此編輯：
+`*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。每個修改都由 [`fw tree edit`](commands.md) 完成，在終端機呼叫它，結果相同。樹的介面可以完全在此編輯：
 
 - 選取一個節點，點開右上角的 **Details** 列：它的每個埠是一個選單，列出樹的鍵（資源埠列出樹的 `resources:`），型別不合的變灰，滑鼠移上去寫出原因。`a constant` 改填一個常數，`new key…` 當場建立一個鍵並接上。
 - 工具列的「+ input」「+ output」新增對外的輸入與輸出，「+ blackboard」新增樹自己的變數。節點已經用到、樹還沒有宣告的鍵列在選單上，選了就宣告它，型別和用它的埠相同；`a new key…` 則詢問名稱與型別。輸入接著詢問 `mode`。

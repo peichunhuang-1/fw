@@ -1,0 +1,368 @@
+[
+ {
+  "op": "add_node",
+  "about": "a node in a control or decorator node, or the root",
+  "parameters": [
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "a built-in node (Sequence, ...), a block, or SubTree"
+   },
+   {
+    "name": "name",
+    "kind": "text",
+    "required": false,
+    "about": "its name (the kind, numbered when it is taken)"
+   },
+   {
+    "name": "parent",
+    "kind": "text",
+    "required": false,
+    "about": "the node it goes in; left out: it is the root"
+   },
+   {
+    "name": "index",
+    "kind": "number",
+    "required": false,
+    "about": "which child it becomes, from 0 (the last)"
+   },
+   {
+    "name": "tree",
+    "kind": "text",
+    "required": false,
+    "about": "a SubTree's file"
+   }
+  ]
+ },
+ {
+  "op": "remove_nodes",
+  "about": "takes nodes out, with what is under them",
+  "parameters": [
+   {
+    "name": "nodes",
+    "kind": "list",
+    "required": true,
+    "about": "their names or places"
+   }
+  ]
+ },
+ {
+  "op": "move_node",
+  "about": "a node with what is under it, to another place",
+  "parameters": [
+   {
+    "name": "node",
+    "kind": "text",
+    "required": true,
+    "about": "its name, or its place: . the root, 0.2 the third child of its first"
+   },
+   {
+    "name": "parent",
+    "kind": "text",
+    "required": true,
+    "about": "the node it goes in"
+   },
+   {
+    "name": "index",
+    "kind": "number",
+    "required": false,
+    "about": "which child it becomes, as the tree is now (the last)"
+   }
+  ]
+ },
+ {
+  "op": "set_node",
+  "about": "a setting of a node",
+  "parameters": [
+   {
+    "name": "node",
+    "kind": "text",
+    "required": true,
+    "about": "its name, or its place: . the root, 0.2 the third child of its first"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "a parameter, a port or name"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "a constant; empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "connect",
+  "about": "a node's port to a key",
+  "parameters": [
+   {
+    "name": "node",
+    "kind": "text",
+    "required": true,
+    "about": "its name, or its place: . the root, 0.2 the third child of its first"
+   },
+   {
+    "name": "port",
+    "kind": "text",
+    "required": true,
+    "about": "a port, or a built-in node's parameter"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the key or the resource"
+   }
+  ]
+ },
+ {
+  "op": "add_key",
+  "about": "declares a key, or a resource",
+  "parameters": [
+   {
+    "name": "section",
+    "kind": "text",
+    "required": true,
+    "about": "inputs, outputs, blackboard or resources"
+   },
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name"
+   },
+   {
+    "name": "type",
+    "kind": "text",
+    "required": true,
+    "about": "its type"
+   },
+   {
+    "name": "mode",
+    "kind": "text",
+    "required": false,
+    "about": "an input's: trigger, latest, sync or wake"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "a trigger or wake input's queue: how many items may wait"
+   },
+   {
+    "name": "policy",
+    "kind": "text",
+    "required": false,
+    "about": "drop_oldest or drop_newest, when the queue is full"
+   },
+   {
+    "name": "init",
+    "kind": "text",
+    "required": false,
+    "about": "its value until something writes it, as YAML"
+   }
+  ]
+ },
+ {
+  "op": "set_key",
+  "about": "a declared key's type or init",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the key"
+   },
+   {
+    "name": "field",
+    "kind": "text",
+    "required": true,
+    "about": "type or init"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: init is taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_mode",
+  "about": "what an input arriving does; of its queue, what is not given stays; what the mode cannot have goes",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the key"
+   },
+   {
+    "name": "mode",
+    "kind": "text",
+    "required": true,
+    "about": "trigger, latest, sync or wake"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "a trigger or wake input's queue: how many items may wait"
+   },
+   {
+    "name": "policy",
+    "kind": "text",
+    "required": false,
+    "about": "drop_oldest or drop_newest, when the queue is full"
+   }
+  ]
+ },
+ {
+  "op": "set_queue",
+  "about": "a trigger or wake input's queue; what is not given stays",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the key"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "a trigger or wake input's queue: how many items may wait"
+   },
+   {
+    "name": "policy",
+    "kind": "text",
+    "required": false,
+    "about": "drop_oldest or drop_newest, when the queue is full"
+   }
+  ]
+ },
+ {
+  "op": "move_key",
+  "about": "declares a key somewhere else; what names it stays",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the key"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "inputs, outputs, blackboard, or none: a key that only the nodes name"
+   },
+   {
+    "name": "type",
+    "kind": "text",
+    "required": false,
+    "about": "its type (as it is)"
+   },
+   {
+    "name": "mode",
+    "kind": "text",
+    "required": false,
+    "about": "an input's: trigger, latest, sync or wake"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "a trigger or wake input's queue: how many items may wait"
+   },
+   {
+    "name": "policy",
+    "kind": "text",
+    "required": false,
+    "about": "drop_oldest or drop_newest, when the queue is full"
+   },
+   {
+    "name": "init",
+    "kind": "text",
+    "required": false,
+    "about": "its value until something writes it (as it is, where it can have one)"
+   }
+  ]
+ },
+ {
+  "op": "rename_key",
+  "about": "a key, where it is declared and in every node that names it",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "a key"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
+   }
+  ]
+ },
+ {
+  "op": "remove_key",
+  "about": "takes a key out, and what names it; not while a built-in node needs it",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the key"
+   }
+  ]
+ },
+ {
+  "op": "remove_resource",
+  "about": "takes a resource out, and the ports that name it",
+  "parameters": [
+   {
+    "name": "resource",
+    "kind": "text",
+    "required": true,
+    "about": "the resource"
+   }
+  ]
+ },
+ {
+  "op": "set_tick",
+  "about": "how often the tree ticks by itself",
+  "parameters": [
+   {
+    "name": "period",
+    "kind": "text",
+    "required": false,
+    "about": "100ms; empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_sync",
+  "about": "how close the stamps of the sync inputs must be: one takes the other out",
+  "parameters": [
+   {
+    "name": "slop",
+    "kind": "text",
+    "required": false,
+    "about": "how far apart the stamps of one set may be; empty: taken out"
+   },
+   {
+    "name": "exact",
+    "kind": "flag",
+    "required": false,
+    "about": "true: only the same stamp makes a set"
+   }
+  ]
+ }
+]

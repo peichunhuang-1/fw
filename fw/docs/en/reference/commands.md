@@ -44,6 +44,21 @@ fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--versio
 fw packages [--json]                            shows AMENT_PREFIX_PATH overlay order, discovered fw packages, shadowed prefixes & ABI
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 exports a project as an apt-installable .deb (default prefix /opt/ros/$ROS_DISTRO)
+fw build [--root <project>] [--workspace <dir>]  builds the project's package (with colcon build)
+fw graph new <graph> [--ros-distro <distro>]    writes an empty graph
+fw graph edit <graph> <operation> [<name>=<value>]...
+                                                changes a graph file, as the editor's canvas does
+fw graph edit <graph> --ops <file | ->          several operations, a JSON list: all of them or none
+fw graph edit <graph> --json                    for editors: the text and the operations on stdin, the new text on stdout
+fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]
+                                                moves blocks into a sub-graph file, and places it in their stead
+fw graph operations [--json]                    lists the operations and what each takes
+fw tree new <tree>                              writes an empty tree file
+fw tree edit <tree> <operation> [<name>=<value>]...
+                                                changes a tree file, as the tree tab does
+fw tree edit <tree> --ops <file | ->            several operations, a JSON list: all of them or none
+fw tree edit <tree> --json                      for editors: the text and the operations on stdin, the new text on stdout
+fw tree operations [--json]                     lists the operations and what each takes
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -52,6 +67,15 @@ fw explain <code> [--json] | fw explain --list [--json]
                                                 what a fw check diagnostic code means, when it happens, and a minimal fix
 fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 generates a launch file and runs it
+fw ps [--json]                                  lists the graphs that run on this machine, and their boxes
+fw stop [<graph>] [--timeout <s>] [--no-wait]   stops a running graph, as Ctrl-C at its fw launch does
+fw stats [<graph>] [--box <box>] [--json]       rates, counts and losses of a running graph's ports and topics
+fw tap [<graph>]                                lists what can be tapped, and the switches as they are
+fw tap [<graph>] --output <block.port> | --trace <tree> | --key <tree>/<key> | --resource <name>
+       [--record on|off] [--publish on|off] [--period <n>ms|s]
+                                                switches a tap of the running graph; the graph file stays
+fw crashes [<graph>] [--json]                   the latest crashes of boxes
+fw crashes <graph> --clear                      clears this graph's crashes
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 looks at the running simulated world; starts nothing
 fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value>
@@ -80,6 +104,44 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `--target` chooses where the graph runs ([Simulation](../concepts/sim.md#running)): `real` (default) on the hardware, `sim` in the simulated world, driving the robot the graph's `robots:` names. When the world has several robots of its kind, `--instance` names one of them; it overrides the `instance` of the robot's `robots:` entry. A graph has a sim target when it has `sim:` or a block bound to the world. Without `--target`, `fw check` checks the real target and, for a graph with a sim target, the sim target too, marking what only one of them finds with `real target:` or `sim target:` (what both find is not marked). For such a graph `fw launch` writes both as the defaults of the launch file's arguments `target` and `instance`.
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` looks at the running simulated world without starting anything: its name, mode, robots and `/clock` (how many a second, and how fast against the wall). Given a graph, it also runs the checks a box runs before it starts: whether the graph may run in this world, which robot it would drive, and whether the world publishes each sensor topic the graph binds and subscribes to each command topic. When there is no world, it says which `ROS_DOMAIN_ID` and RMW it looked with. Exit code 0 when all is well. `--json` is for the editor's world node.
+
+`fw ps`, `fw stop`, `fw stats`, `fw tap` and `fw crashes` look at and operate running graphs, and do what the editor does. They ask [`fw_agent`](../concepts/tools-agent.md#fw_agent), and except for `fw crashes`, which reads the crash log, never start it. Without `<graph>` they mean the only graph that runs; when several run, they list them and ask for one.
+
+- `fw stop` sends SIGINT to the `fw launch` that started the graph, and returns once every box has stopped. After `--timeout` (60 seconds by default) it exits with 1, while the graph goes on stopping. `--no-wait` returns once the signal is sent. Boxes started by `ros2 launch` or by `fw_container` itself are left alone: `fw stop` says which processes they are.
+- `fw stats` takes two samples a second apart for its rates; `--json` prints both as they came. What the fields mean: [Runtime statistics](../concepts/tools-agent.md#runtime-statistics).
+- `fw tap` is for this run only: a switch that is not named stays as it is, and the graph file does not change. For a tap in every run, write it in the graph's `taps:` ([tap](../concepts/recording.md#tap)). `--record on` needs `tap_record: true` on the box; a resource needs `--period`, how often to sample it.
+
+`fw build` runs `colcon build --packages-select <package>` in the workspace, and its exit code is colcon's. The workspace is the nearest folder above the project that has an `install/setup.bash`, or the project itself when none has; `--workspace` names another. Run `source install/setup.bash` yourself after it: a command cannot change the shell that called it.
+
+`fw graph edit` makes the changes that the editor's canvas makes, which calls it for each of them. It changes only the lines an operation is about; comments and the way the rest is written stay.
+
+```bash
+fw graph edit graphs/nav.graph.yaml add_block name=plan kind=algorithm type=planner box=main
+fw graph edit graphs/nav.graph.yaml connect from=slam.pose to=plan.pose
+fw graph edit graphs/nav.graph.yaml set_queue block=plan port=pose depth=4 policy=drop_oldest
+fw graph edit graphs/nav.graph.yaml remove nodes=plan        # its edges and taps too
+```
+
+- `fw graph operations` lists the operations and what each takes. A list is `a,b`, a map `a=x,b=y`, connections `a.out->b.in` (in quotes in a shell). An empty value (`policy=`) takes the setting out of the file. A value with a comma in it, in a list or a map, needs `--ops`.
+- `--ops <file>` (`-`: stdin) takes a JSON list, `[{"op": "connect", "from": "slam.pose", "to": "plan.pose"}, ...]`. Each works on what the one before left; when one is refused, the file stays as it was.
+- It knows how a graph file is written, not whether the graph makes sense: run `fw check` after it. It works on a `*.subgraph.yaml` too, which has no boxes; there `port://<name>` is one of its ports.
+- `fw graph extract` writes `graphs/subgraphs/<name>.subgraph.yaml`. Each connection that crossed goes through a port; which ports are resources or services comes from the built packages. Blocks that a sub-graph's own ports or probes name stay in it.
+- The graph's `.layout.json` is not touched: on the canvas a new block is placed automatically, and a renamed one loses its place.
+
+`fw tree edit` changes a tree file (`*.tree.yaml`) in the same way; the tree tab calls it for each of its changes:
+
+```bash
+fw tree new graphs/trees/patrol.tree.yaml
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=Sequence name=main          # no parent: it is the root
+fw tree edit graphs/trees/patrol.tree.yaml add_node kind=GoTo parent=main
+fw tree edit graphs/trees/patrol.tree.yaml add_key section=inputs name=goal type=fw/bool mode=trigger depth=1
+fw tree edit graphs/trees/patrol.tree.yaml connect node=GoTo port=goal key=goal
+fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index=0
+```
+
+- A node is named by its name; one without a `name:` has the name `fw check` gives it (its kind, with `_2`, `_3` when that is taken). Or by its place: `.` is the root, `0.2` the third child of its first child.
+- A node or a key owns the comments on its lines and the comment lines right above it: moved, it takes them with it; deleted, they go with it. A node written in `{ }` is first written over several lines when a child goes in or out; its children stay as they are written.
+- Renaming a key changes where it is declared and every node that names it. A key that a built-in node must have (the `entry` of `SkipUnlessUpdated`, for one) cannot be removed until the node is connected to another.
 
 `fw robots root [--json]` shows the fixed robots root path and mount status (`~/.local/share/fw/assets/robots` on the host, mounted read-only at `/robots` in the dev container, managed by `fw_sim`). `fw robots list [--json]` lists available robots under `/robots` with validation and git status, and the sensors and actuators skipped because their kind is not known. `fw robots migrate` updates an older project's `.devcontainer/devcontainer.json` to mount the fixed root (takes effect after a Rebuild Container; [Simulation](../concepts/sim.md#the-robot-and-the-world)).
 

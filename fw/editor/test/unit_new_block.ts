@@ -121,48 +121,50 @@ test("periods, the fw types rows, and what a written file still needs", () => {
 test("a tree input's or output's questions (C1): type, mode, a queue for trigger and wake, init for latest", async () => {
   let a = scripted(["geometry_msgs/PoseStamped", "trigger", "4", "drop_oldest"]);
   assert.deepEqual(await askPortFields("inputs", "goal", null, a), {
-    fields: "{ type: geometry_msgs/PoseStamped, mode: trigger, queue: { depth: 4, policy: drop_oldest } }",
+    type: "geometry_msgs/PoseStamped",
     mode: "trigger",
+    depth: 4,
+    policy: "drop_oldest",
   });
   assert.match(a.problems[0]!("0")!, /1 or more/, "a depth is 1 or more");
   assert.ok(a.problems[0]!("x"));
   assert.equal(a.problems[0]!("12"), null);
   a = scripted(["wake", "1", "drop_newest"]);
-  assert.equal(
-    (await askPortFields("inputs", "done", "fw/bool", a))?.fields,
-    "{ type: fw/bool, mode: wake, queue: { depth: 1, policy: drop_newest } }",
-  );
+  assert.deepEqual(await askPortFields("inputs", "done", "fw/bool", a), {
+    type: "fw/bool",
+    mode: "wake",
+    depth: 1,
+    policy: "drop_newest",
+  });
   assert.ok(!a.asked.some((q) => q.startsWith("type")), "a type known is not asked");
   a = scripted(["latest", "0.5"]);
-  assert.equal(
-    (await askPortFields("inputs", "gain", "fw/float64", a))?.fields,
-    "{ type: fw/float64, mode: latest, init: 0.5 }",
-  );
+  assert.deepEqual(await askPortFields("inputs", "gain", "fw/float64", a), {
+    type: "fw/float64",
+    mode: "latest",
+    init: "0.5",
+  });
   a = scripted(["latest", ""]);
-  assert.equal(
-    (await askPortFields("inputs", "gain", "fw/float64", a))?.fields,
-    "{ type: fw/float64, mode: latest }",
+  assert.deepEqual(
+    await askPortFields("inputs", "gain", "fw/float64", a),
+    { type: "fw/float64", mode: "latest", init: null },
     "empty: no init",
   );
   a = scripted(["latest"]);
-  assert.equal(
-    (await askPortFields("inputs", "gain", "fw/float64", a, "3"))?.fields,
-    "{ type: fw/float64, mode: latest, init: 3 }",
-    "a key's own init is kept, not asked",
+  assert.deepEqual(
+    await askPortFields("inputs", "gain", "fw/float64", a, "3"),
+    { type: "fw/float64", mode: "latest" },
+    "a key's own init is not asked: left out, it stays",
   );
   a = scripted(["sync"]);
-  assert.deepEqual(await askPortFields("inputs", "scan", "fw/float64", a), {
-    fields: "{ type: fw/float64, mode: sync }",
-    mode: "sync",
-  });
+  assert.deepEqual(await askPortFields("inputs", "scan", "fw/float64", a), { type: "fw/float64", mode: "sync" });
   a = scripted(["none"]);
   assert.deepEqual(
     await askPortFields("inputs", "pose", "fw/float64", a),
-    { fields: "{ type: fw/float64 }", mode: null },
+    { type: "fw/float64", init: null },
     "a SubTree's input: no mode, which would have no effect there",
   );
   a = scripted(["fw/int32"]);
-  assert.deepEqual(await askPortFields("outputs", "n", null, a), { fields: "{ type: fw/int32 }", mode: null });
+  assert.deepEqual(await askPortFields("outputs", "n", null, a), { type: "fw/int32" });
   assert.equal(a.asked.length, 1, "an output has a type only");
   for (const n of [1, 2, 3]) {
     const answers: (string | undefined)[] = ["fw/int32", "trigger", "4", "drop_oldest"];
@@ -175,8 +177,8 @@ test("a tree input's or output's questions (C1): type, mode, a queue for trigger
     );
   }
   a = scripted(["slop", "10ms"]);
-  assert.deepEqual(await askSync(a), ["slop", "10ms"]);
-  assert.deepEqual(await askSync(scripted(["exact"])), ["exact", "true"]);
+  assert.deepEqual(await askSync(a), { op: "set_sync", slop: "10ms" });
+  assert.deepEqual(await askSync(scripted(["exact"])), { op: "set_sync", exact: true });
   assert.equal(await askSync(scripted(["slop", undefined])), undefined);
   assert.equal(durationProblem("100ms"), null);
   assert.equal(durationProblem("1.5s"), null);
