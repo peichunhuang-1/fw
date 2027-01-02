@@ -11,6 +11,8 @@
 
 namespace bttest {
 enum class Mode { IDLE_, TRACK, LOST };
+enum class Left { A };
+enum class Right { B };
 struct Gains {
     double kp = 1.0;
     double ki = 0.0;
@@ -83,7 +85,17 @@ struct HasMode {
 
 Status bt_queue(const int&) { return Status::SUCCESS; }
 
+Status bt_same_a() { return Status::SUCCESS; }
+Status bt_same_b() { return Status::SUCCESS; }
+
 }  // namespace
+
+// A macro's text is one line to the compiler. Two files written alike have their registrations on the same line too,
+// and a test's source includes both
+#define ON_ONE_LINE                         \
+    FW_ENUM(bttest::Left, "bttest/Left", A) \
+    FW_ENUM(bttest::Right, "bttest/Right", B) FW_REGISTER_BT_ACTION(bt_same_a) FW_REGISTER_BT_ACTION(bt_same_b)
+ON_ONE_LINE
 
 FW_REGISTER_BT_ACTION(bt_scale, INPUTS(("x", int, latest), ("gain", double, latest)), OUTPUTS(("out", int)));
 FW_REGISTER_BT_CONDITION(bt_is_positive, INPUTS(("x", int, latest)));
@@ -340,6 +352,12 @@ TEST_CASE(enums) {
     inv.inputs = {&m};
     inst->invoke(0, inv);
     CHECK(inv.status == Status::SUCCESS);
+}
+
+TEST_CASE(registrations_on_the_same_line) {
+    CHECK(fw::Registry::instance().find_enum("bttest/Left")->values.at(0).first == "A");
+    CHECK(fw::Registry::instance().find_enum("bttest/Right")->values.at(0).first == "B");
+    for (const char* name : {"bt_same_a", "bt_same_b"}) CHECK(fw::Registry::instance().find(name) != nullptr);
 }
 
 TEST_CASE(builtin_literals) {
