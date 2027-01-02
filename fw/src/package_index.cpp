@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 
+#include "fw/data_file.hpp"
 #include "fw/loader.hpp"
 #include "fw/manifest.hpp"
 #include "fw/registry.hpp"
@@ -116,6 +117,7 @@ PackageIndex read_package_index(const std::string* prefixes) {
                 }
                 for (const auto& lib : list_of(m, "libraries")) {
                     const std::string path = (fs::path(prefix) / need_str(lib, "path")).string();
+                    for (const auto& v : strings_of(lib, "validators")) pm.validators[v] = path;
                     for (const auto& b : list_of(lib, "blocks")) {
                         if (!b.is_string()) throw std::runtime_error("a library's blocks are not names");
                         const std::string name = b.get<std::string>();
@@ -266,6 +268,13 @@ std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, 
             if (std::find(known.begin(), known.end(), prefix) != known.end()) continue;  // built in, or loaded
             for (const auto& p : index.packages)
                 if (auto it = p.plugins.find(prefix); it != p.plugins.end()) by_library[it->second];
+        }
+    // The function a file resource names to check its backups; an unknown one is reported with the graph
+    for (const auto& [box, spec] : graph.boxes)
+        for (const auto& [name, r] : spec.resources) {
+            if (r.validate.empty() || data::file_validator_known(r.validate)) continue;
+            for (const auto& p : index.packages)
+                if (auto it = p.validators.find(r.validate); it != p.validators.end()) by_library[it->second];
         }
     for (const auto& type : types) {
         if (Registry::instance().find(type)) continue;  // linked in (built-in or already loaded)

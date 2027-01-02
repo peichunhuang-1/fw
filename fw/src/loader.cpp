@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 
+#include "fw/data_file.hpp"
 #include "fw/registry.hpp"
 
 namespace fw {
@@ -29,6 +30,7 @@ LibraryLoad load_library(const std::string& path) {
     LibraryLoad r;
     auto& reg = Registry::instance();
     const auto names_before = reg.names();
+    const auto validators_before = data::file_validators();
     const auto errors_before = reg.errors().size();
 
     // Libraries stay loaded for the life of the process: descriptors point into them.
@@ -49,8 +51,14 @@ LibraryLoad load_library(const std::string& path) {
                            "blocks, and build the test with fw_add_test()");
         return r;
     }
-    for (const auto& n : reg.names())
-        if (std::find(names_before.begin(), names_before.end(), n) == names_before.end()) r.blocks.push_back(n);
+    const auto added = [](const std::vector<std::string>& before, const std::vector<std::string>& now) {
+        std::vector<std::string> out;
+        for (const auto& n : now)
+            if (std::find(before.begin(), before.end(), n) == before.end()) out.push_back(n);
+        return out;
+    };
+    r.blocks = added(names_before, reg.names());
+    r.validators = added(validators_before, data::file_validators());
     const auto errors = reg.errors();
     for (std::size_t i = errors_before; i < errors.size(); ++i) r.errors.push_back("'" + path + "': " + errors[i]);
     r.ok = r.errors.empty();

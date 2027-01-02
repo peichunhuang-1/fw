@@ -14,7 +14,7 @@
 - 圖檔的下列設定還不能在畫布上改，要在文字模式填寫（[圖檔](graph-file.md)）：
   - 框：`workers` 以外的設定，例如 `priority`、`on_crash`、`stop_timeout`；
   - block：`threads`、`max_wait`、`input_timeout`、`watchdog`、`actuate`、`period`、`max_restarts`、`restart_window`，以及內建 block 的 `op` 與 `init`；
-  - 資源的 `copy_on_open`、`validate`；連線的 `link`；寫入資源的 `queue`；
+  - 連線的 `link`；寫入資源的 `queue`；
   - 圖的 `mode`、`cores`；tap 的 `checkpoint`。
 - 建置按鈕僅位於圖的畫布，樹分頁沒有此按鈕（[A1.1](../example/a1-bag-driver.md#a11-建置)）。
 - 行為樹經「匯出、以 Groot2 編輯、再匯入」的流程時，Groot2 是否保留 fw 的註解尚未驗證（[與 BehaviorTree.CPP、Groot 互通](../concepts/behavior-tree.md#與-behaviortreecppgroot-互通)）。

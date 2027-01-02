@@ -32,12 +32,13 @@ struct PackageManifest {
     std::string abi_detail;              // non-empty when mismatch
     std::string cmake_package;
     std::string cmake_types_target;
-    std::map<std::string, std::string> blocks;   // block -> absolute library path
-    std::map<std::string, std::string> plugins;  // filesystem plugin prefix -> absolute library path
-    std::vector<std::string> subgraphs;          // relative paths under share/<pkg>/subgraphs/
-    std::vector<std::string> trees;              // relative paths under share/<pkg>/trees/
-    std::vector<std::string> graphs;             // relative paths under share/<pkg>/graphs/
-    std::string docs_index;                      // absolute path to docs_index.json if present
+    std::map<std::string, std::string> blocks;      // block -> absolute library path
+    std::map<std::string, std::string> plugins;     // filesystem plugin prefix -> absolute library path
+    std::map<std::string, std::string> validators;  // file validator -> absolute library path
+    std::vector<std::string> subgraphs;             // relative paths under share/<pkg>/subgraphs/
+    std::vector<std::string> trees;                 // relative paths under share/<pkg>/trees/
+    std::vector<std::string> graphs;                // relative paths under share/<pkg>/graphs/
+    std::string docs_index;                         // absolute path to docs_index.json if present
     std::size_t type_count = 0;
     std::vector<ShadowedPackage> shadowed;  // lower-priority prefixes that also contain this package
 };
@@ -60,9 +61,9 @@ std::optional<std::string> resolve_pkg_uri(const PackageIndex& index, const std:
 // All packages' manifests as one JSON document: {"fw_manifest": 1, "packages": [...]}
 std::string merged_manifest(const PackageIndex& index);
 
-// Loads the libraries of every block type the graph uses, and of the filesystem plugins its URI connections name
-// (the whole graph: the load-time checks need them all), and checks that each registered the blocks its manifest
-// lists. Returns the errors.
+// Loads the libraries of every block type the graph uses, of the filesystem plugins its URI connections name and of the
+// validators its file resources name (the whole graph: the load-time checks need them all), and checks that each
+// registered the blocks its manifest lists. Returns the errors.
 std::vector<std::string> load_graph_libraries(const PackageIndex& index, const GraphSpec& graph);
 // The same errors, naming the blocks of a missing type (for fw check --json)
 std::vector<Diagnostic> load_graph_libraries_located(const PackageIndex& index, const GraphSpec& graph);

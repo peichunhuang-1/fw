@@ -693,7 +693,7 @@ function ValidatorCard({ ctx, derived }: { ctx: SpecContext; derived: SpecDerive
         ))}
         <div className="se-field-desc">
           Fill it in: an empty text when the file is good, else what is wrong with it. fw asks it which backup to
-          restore after a crash. A graph names it at a fw::File resource:
+          restore after a crash. A graph has it at a fw::File resource, chosen in the resource's details (validate):
         </div>
         <pre className="se-code">
           {[

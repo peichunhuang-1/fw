@@ -20,6 +20,7 @@ import type {
 } from "../../shared/protocol";
 import type { InputQueue, QueuePolicy } from "../../shared/queues";
 import { POLICIES, queueInWords, queueOrigin } from "../../shared/queues";
+import { optionOff, optionsOf } from "../../shared/resource_options";
 import type { Durability, Reliability, RosStamp, RosTopic, TopicChange } from "../../shared/ros_topics";
 import { STAMPS } from "../../shared/ros_topics";
 import { traceTapTarget } from "../../shared/tree_live";
@@ -300,35 +301,36 @@ function BlockNumbers({ block }: { block: GraphBlock }) {
 }
 
 // A resource's options, each with Change…: the host asks for it as the option needs. A fw::File (plugin:) has its
-// own, a typed resource the sharing and storing ones; max_retained_tiles only shows once policy is versioned.
-const RESOURCE_OPTIONS = ["policy", "max_retained_tiles", "store", "create_if_missing", "backup_on_open", "keep"];
-const FILE_OPTIONS = ["create_if_missing", "backup_on_open", "keep", "after_crash"];
+// own, a typed resource the sharing and storing ones. One that cannot be set as the others are says why.
 const OPTION_EMPTY: Record<string, string> = {
   policy: "writer_pref",
   create_if_missing: "false",
   backup_on_open: "false",
   after_crash: "use_as_is",
+  copy_on_open: "false",
 };
 function ResourceOptions({ resource }: { resource: GraphResource }) {
   const options = resource.options ?? {};
-  const keys = (resource.type === "fw/File" ? FILE_OPTIONS : RESOURCE_OPTIONS).filter(
-    (k) => k !== "max_retained_tiles" || options.policy === "versioned" || options[k] !== undefined,
-  );
+  const file = resource.type === "fw/File";
   return (
     <div id="details-options" className="details-live">
-      {keys.map((k) => (
-        <div className="stat-row" key={k}>
-          <span className="details-key">{k}</span>{" "}
-          {options[k] ?? <span className="stat-note">{OPTION_EMPTY[k] ?? "not written"}</span>}{" "}
-          <button
-            className="tool details-change"
-            data-resource-option={k}
-            onClick={() => host.postMessage({ type: "setResourceOption", resource: resource.id, key: k })}
-          >
-            Change…
-          </button>
-        </div>
-      ))}
+      {optionsOf(file, options).map((k) => {
+        const off = optionOff(file, options, k);
+        return (
+          <div className="stat-row" key={k} title={off ?? undefined}>
+            <span className="details-key">{k}</span>{" "}
+            {options[k] ?? <span className="stat-note">{OPTION_EMPTY[k] ?? "not written"}</span>}{" "}
+            <button
+              className="tool details-change"
+              data-resource-option={k}
+              disabled={off !== null}
+              onClick={() => host.postMessage({ type: "setResourceOption", resource: resource.id, key: k })}
+            >
+              Change…
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

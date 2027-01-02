@@ -6,7 +6,7 @@
   fw writes; and fw spec check takes back the spec it gave. The specs are spec_cases.py's;
 - tests/rules_pkg's and tests/sample_ros_pkg's sources, read by fw spec show, are what their built manifests
   have: a block as fw spec check's derived.manifest of what show read (manifest_view), a params or hardware
-  structure field by field, a type's view, cow and store;
+  structure field by field, a type's view, cow and store, a file validator's name;
 - what it does not read says why (a macro of the project's own, #if), and what is not a registration
   (a comment, a string, a #define) is not one; an include guard is not an #if;
 - where each part is; #<name>; --stdin-files; fw spec list; a file's alias (using) keeps its spelling.
@@ -181,11 +181,12 @@ def params_compared(spec, mp):
 
 
 checker = project("shown_check")  # fw spec check of what show reads
-read_blocks = read_params = read_types = read_plugins = read_services = 0
+read_blocks = read_params = read_types = read_plugins = read_services = read_validators = 0
 for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAMPLE_ROS_MANIFEST)):
     manifest = json.loads(manifest_path.read_text())
     blocks = {b["name"]: b for b in manifest["blocks"]}
     types = {t["name"]: t for t in manifest.get("types", [])}
+    validators = {v for x in manifest["libraries"] for v in x.get("validators", [])}
     q = project("shown_" + pkg)
     subs = ("algorithms", "drivers", "devices", "types", "filesystem")
     for sub in subs:
@@ -250,6 +251,10 @@ for pkg, manifest_path in (("rules_pkg", RULES_MANIFEST), ("sample_ros_pkg", SAM
                 )
                 read_services += 1
                 continue
+            if spec["kind"] == "file_validator":
+                check(spec["name"] in validators, f"file validator {spec['name']} is in the manifest's libraries")
+                read_validators += 1
+                continue
             b = blocks.get(spec["name"])
             check(b is not None, f"{spec['name']} is in the manifest")
             if b is None:
@@ -270,6 +275,7 @@ check(read_blocks >= 10, f"rules_pkg: {read_blocks} blocks read and compared")
 check(read_params >= 2, f"sample_ros_pkg: {read_params} params and hardware structs read and compared")
 check(read_types >= 2, f"{read_types} types read and compared")
 check(read_plugins >= 1, f"sample_ros_pkg: {read_plugins} filesystem plugins read and compared")
+check(read_validators >= 1, f"rules_pkg: {read_validators} file validators read and compared")
 check(read_services >= 1, f"rules_pkg: {read_services} service structs read and compared")
 
 # ---- What is read, what is not and why; what is not a registration ----
@@ -482,7 +488,7 @@ check(
     == [("configure", "on_configure"), ("file_changed", "on_changed")],
     "Watched's ON_FILE_CHANGED",
 )
-# fw's own tests' file validators (the manifest has none)
+# fw's own tests' file validators (no package with a manifest has them)
 shutil.copy(SOURCE / "tests" / "test_files.cpp", pl / "algorithms" / "t" / "test_files.cpp")
 items, r = shown("algorithms/t/test_files.cpp", pl)
 check(

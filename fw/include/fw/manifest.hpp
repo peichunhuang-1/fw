@@ -20,8 +20,9 @@ namespace fw {
 inline constexpr int kManifestVersion = 2;
 
 struct ManifestLibrary {
-    std::string path;                 // relative to the install prefix: lib/<pkg>/<file>
-    std::vector<std::string> blocks;  // the blocks it registers
+    std::string path;                     // relative to the install prefix: lib/<pkg>/<file>
+    std::vector<std::string> blocks;      // the blocks it registers
+    std::vector<std::string> validators;  // the file validators it registers (a file resource's validate:)
 };
 
 struct ManifestDeclaredType {

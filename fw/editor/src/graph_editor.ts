@@ -31,6 +31,7 @@ import type {
   WorldLive,
 } from "../shared/protocol";
 import { HARDWARE_HANDLE } from "../shared/protocol";
+import { optionOff, optionsWithout } from "../shared/resource_options";
 import { createdTypeRef, TYPE_EDITOR_KINDS } from "../shared/spec_model";
 import type { LibraryGroupId, RobotHardwareCandidate, SpecKind } from "../shared/spec_protocol";
 import { BLOCK_KIND_GROUPS, isBlockKind } from "../shared/spec_protocol";
@@ -1607,13 +1608,15 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     await this.edit([{ op: "set_on_error", block: node, value, backoff }]);
   }
 
-  // A resource's option from its details (resources.md): each asked as it is written. A value left empty takes it
-  // out. The rules fw check has for them are kept here too: max_retained_tiles only with policy: versioned, and keep with
-  // backup_on_open; the rest fw check says.
+  // A resource's option from its details (resources.md): each asked as it is written. A value left empty takes it out, and
+  // with it what means nothing without it.
   async setResourceOption(name: string, key: string) {
     const r = this.lastGraph?.resources.find((x) => x.id === name);
     if (!r) return this.post({ type: "editResult", error: `there is no resource '${name}' any more` });
-    const now = r.options?.[key] ?? null;
+    const options = r.options ?? {};
+    const off = optionOff(r.type === FILE_RESOURCE, options, key);
+    if (off) return this.post({ type: "editResult", error: `${name}'s ${key}: ${off}` });
+    const now = options[key] ?? null;
     const sets: [string, string | null][] = [];
     const yes = async (title: string) =>
       this.pick(title, [
@@ -1622,72 +1625,94 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       ]);
     const count = async (prompt: string, value: string | null) =>
       this.ask(prompt, "empty: not written", (v) => (v.trim() === "" ? null : intProblem(v, 1, null)), value ?? "");
-    if (key === "policy") {
-      const v = await this.pick(`How ${name} is shared (policy)`, [
-        { value: "", label: "writer_pref", description: "not written: a reader waits while it is written" },
-        {
-          value: "versioned",
-          label: "versioned",
-          description: "a reader gets the version of now and waits for no writer (a copy-on-write type)",
-        },
-      ]);
-      if (v === undefined) return;
-      sets.push(["policy", v || null]);
-      if (!v) sets.push(["max_retained_tiles", null]); // applies to versioned only
-    } else if (key === "max_retained_tiles") {
-      if (r.options?.policy !== "versioned")
+    let v: string | undefined;
+    switch (key) {
+      case "policy":
+        v = await this.pick(`How ${name} is shared (policy)`, [
+          { value: "", label: "writer_pref", description: "not written: a reader waits while it is written" },
+          {
+            value: "versioned",
+            label: "versioned",
+            description: "a reader gets the version of now and waits for no writer (a copy-on-write type)",
+          },
+        ]);
+        break;
+      case "max_retained_tiles":
+        v = await count(`How many old tiles ${name} keeps for readers (max_retained_tiles)`, now);
+        break;
+      case "store":
+        v = await this.ask(
+          `Where ${name} is loaded from at start and saved at a clean stop (store)`,
+          "data://graph/graph.txt",
+          (x) =>
+            x.trim() === "" || x.trim().startsWith("data://")
+              ? null
+              : "a data:// URI (the project's data/ folder), or empty: not stored",
+          now ?? "data://",
+        );
+        break;
+      case "create_if_missing":
+        v = await yes(
+          `When ${name}'s file is not there: start with ${r.type === FILE_RESOURCE ? "an empty one" : "the type's default"} (create_if_missing)`,
+        );
+        break;
+      case "backup_on_open":
+        v = await yes(`Back ${name}'s file up before it is opened (backup_on_open)`);
+        if (v && !options.keep) {
+          const keep = await count(`How many backups of ${name} are kept (keep: backup_on_open needs it)`, "3");
+          if (!keep?.trim()) return;
+          sets.push(["keep", keep.trim()]);
+        }
+        break;
+      case "keep":
+        v = await count(`How many backups of ${name} are kept (keep)`, now);
+        if (v !== undefined && !v.trim() && options.backup_on_open === "true")
+          return this.post({ type: "editResult", error: "backup_on_open needs keep: take backup_on_open out first" });
+        break;
+      case "after_crash":
+        v = await this.pick(`What ${name} uses after a run that did not close it (after_crash)`, [
+          { value: "", label: "use_as_is", description: "not written: the file as it is, the block degraded" },
+          { value: "restore_last_clean", label: "restore_last_clean", description: "the last backup of a clean close" },
+        ]);
+        break;
+      case "validate":
+        v = await this.pickValidator(name, now);
+        break;
+      case "copy_on_open":
+        v = await yes(`Give the block a copy of ${name}'s file, which stays as it is (copy_on_open)`);
+        break;
+      default:
         return this.post({
           type: "editResult",
-          error: "max_retained_tiles applies to policy: versioned: set that first",
+          error: `'${key}' is not an option the canvas sets: change it in the text`,
         });
-      const v = await count(`How many old tiles ${name} keeps for readers (max_retained_tiles)`, now);
-      if (v === undefined) return;
-      sets.push([key, v.trim() || null]);
-    } else if (key === "store") {
-      const v = await this.ask(
-        `Where ${name} is loaded from at start and saved at a clean stop (store)`,
-        "data://graph/graph.txt",
-        (x) =>
-          x.trim() === "" || x.trim().startsWith("data://")
-            ? null
-            : "a data:// URI (the project's data/ folder), or empty: not stored",
-        now ?? "data://",
-      );
-      if (v === undefined) return;
-      sets.push([key, v.trim() || null]);
-    } else if (key === "create_if_missing" || key === "backup_on_open") {
-      const v = await yes(
-        key === "create_if_missing"
-          ? `When ${name}'s file is not there: start from the type's default (create_if_missing)`
-          : `Back ${name}'s file up before it is opened (backup_on_open)`,
-      );
-      if (v === undefined) return;
-      sets.push([key, v || null]);
-      if (key === "backup_on_open" && v && !r.options?.keep) {
-        const keep = await count(`How many backups of ${name} are kept (keep: backup_on_open needs it)`, "3");
-        if (!keep?.trim()) return;
-        sets.push(["keep", keep.trim()]);
-      }
-    } else if (key === "keep") {
-      const v = await count(`How many backups of ${name} are kept (keep)`, now);
-      if (v === undefined) return;
-      if (!v.trim() && r.options?.backup_on_open === "true")
-        return this.post({ type: "editResult", error: "backup_on_open needs keep: take backup_on_open out first" });
-      sets.push([key, v.trim() || null]);
-    } else if (key === "after_crash") {
-      const v = await this.pick(`What ${name} uses after a run that did not close it (after_crash)`, [
-        { value: "", label: "use_as_is", description: "not written: the file as it is, the block degraded" },
-        { value: "restore_last_clean", label: "restore_last_clean", description: "the last backup of a clean close" },
-      ]);
-      if (v === undefined) return;
-      sets.push([key, v || null]);
-    } else {
-      return this.post({
-        type: "editResult",
-        error: `'${key}' is not an option the canvas sets: change it in the text`,
-      });
     }
+    if (v === undefined) return;
+    const value = v.trim();
+    if (value) sets.unshift([key, value]);
+    else for (const k of optionsWithout(options, key)) sets.push([k, null]);
     await this.edit(sets.map(([key, value]) => ({ op: "set_resource", resource: name, key, value })));
+  }
+
+  // The function that checks a backup of a file resource before it is restored: one that a built package registers
+  private async pickValidator(name: string, now: string | null): Promise<string | undefined> {
+    const known = [...(this.manifest?.validators ?? [])].sort(([a], [b]) => a.localeCompare(b));
+    if (known.length === 0 && now === null) {
+      this.post({
+        type: "editResult",
+        error: this.manifest
+          ? "No built package has a file validator: New block… makes one (file_validator), then Build"
+          : `There is nothing to choose from: ${this.manifestFailure ?? "fw manifest has not run"}`,
+      });
+      return undefined;
+    }
+    return this.pick(`What checks a backup of ${name} before it is restored (validate)`, [
+      { value: "", label: "not written", description: "nothing: the last backup of a clean close" },
+      ...known.map(([value, pkg]) => ({ value, label: value, description: value === now ? `${pkg}: as it is` : pkg })),
+      ...(now !== null && !known.some(([v]) => v === now)
+        ? [{ value: now, label: now, description: "as it is: no built package has it" }]
+        : []),
+    ]);
   }
 
   private tapsMessage(failed: string | null): ToWebview {

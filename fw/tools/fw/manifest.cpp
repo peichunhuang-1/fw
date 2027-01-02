@@ -175,7 +175,7 @@ int manifest(int argc, char** argv) {
         ok = ok && r.ok;
         // Installed by fw_add_blocks() to lib/<pkg>/ (fw's own built-in blocks: --install-dir lib)
         const std::string dir = install_dir.empty() ? "lib/" + in.package : install_dir;
-        in.libraries.push_back({dir + "/" + std::filesystem::path(path).filename().string(), r.blocks});
+        in.libraries.push_back({dir + "/" + std::filesystem::path(path).filename().string(), r.blocks, r.validators});
     }
     if (!ok) return 1;
     if (const auto why = write_text(out, fw::manifest_json(in)); !why.empty()) {

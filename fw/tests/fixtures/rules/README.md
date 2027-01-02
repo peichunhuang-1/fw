@@ -1,16 +1,17 @@
 # The editor's rules and fw check's
 
 The editor says why a group or a binding to the world would not stand before it writes anything, shows the queue each
-input has, and offers the stamps each ROS topic can have. It does this with its own copy of fw's rules: `groupProblem`
-and `groupNameProblem` (editor/src/group_check.ts), `bindProblem` (editor/webview/sim_bind.ts), `inputQueue`
-(editor/shared/queues.ts) and `stampsOf` (editor/shared/ros_topics.ts). The cases here keep the copy and fw check in
-agreement.
+input has, and offers the stamps each ROS topic can have and the options each resource can. It does this with its own copy
+of fw's rules: `groupProblem` and `groupNameProblem` (editor/src/group_check.ts), `bindProblem`
+(editor/webview/sim_bind.ts), `inputQueue` (editor/shared/queues.ts), `stampsOf` (editor/shared/ros_topics.ts) and
+`optionOff` (editor/shared/resource_options.ts). The cases here keep the copy and fw check in agreement.
 
 Each `*.yaml` holds a graph and its cases. A case is a change made to the graph, and what is decided about it:
 
 - `group: [blocks]` is a new group with these blocks. Its name is `name:`, or `cycle` when no name is given.
 - `group: [blocks]` with `own: <group>` gives that group these blocks instead.
 - `bind: { block, sim }` sets the block's `sim:`. It lists every port the world serves, as fw check requires.
+- `resource: { name, options }` writes the options in the resource.
 - `expect: ok` or `expect: refused`. A refused case also gives `fw:`, a part of fw check's message, and `editor:`, a
   part of the editor's.
 - `queue: { port: <block>.<port>, graph: <queue> }` writes the queue in the block's `queue:`, or nothing with no

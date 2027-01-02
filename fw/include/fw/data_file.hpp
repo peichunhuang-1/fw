@@ -41,6 +41,7 @@ std::vector<Backup> list_backups(const std::string& path);  // newest first
 std::string restore_backup(const std::string& path, std::size_t n, std::string& note);
 
 bool file_validator_known(const std::string& name);
+std::vector<std::string> file_validators();  // the names registered, sorted
 
 // The data files this process holds (fw_agent refuses to restore them), resolved
 void hold_data_file(const std::string& path, bool held);

@@ -238,6 +238,13 @@ bool file_validator_known(const std::string& name) {
     return validators().count(name) > 0;
 }
 
+std::vector<std::string> file_validators() {
+    std::lock_guard<std::mutex> lk(validators_mu);
+    std::vector<std::string> names;
+    for (const auto& [name, _] : validators()) names.push_back(name);
+    return names;
+}
+
 DataOpen open_data_file(const std::string& path, const ResourceSpec& spec, bool writer, bool store,
                         const std::string& box, const std::string& start) {
     DataOpen r;

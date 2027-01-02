@@ -14,7 +14,7 @@
 - These settings of a graph cannot be changed on the canvas yet, and are written in text mode ([Graph file](graph-file.md)):
   - of a box, all but `workers`: `priority`, `on_crash` and `stop_timeout`, for example;
   - of a block, `threads`, `max_wait`, `input_timeout`, `watchdog`, `actuate`, `period`, `max_restarts`, `restart_window`, and a built-in block's `op` and `init`;
-  - a resource's `copy_on_open` and `validate`, a connection's `link`, and the `queue` of a write to a resource;
+  - a connection's `link`, and the `queue` of a write to a resource;
   - the graph's `mode` and `cores`, and a tap's `checkpoint`.
 - The build button is only on the graph canvas, not on the tree tab ([A1.1](../example/a1-bag-driver.md#a11-building)).
 - When a behavior tree goes through export, editing in Groot2 and re-import, whether Groot2 keeps fw's comments has not been verified ([Interoperating with BehaviorTree.CPP and Groot](../concepts/behavior-tree.md#interoperating-with-behaviortreecpp-and-groot)).
