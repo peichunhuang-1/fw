@@ -58,6 +58,8 @@
 
 **先後（2027-01-02）**：使用者說 §5 的三向原則「太重要了」，這一節提前：排在小修計畫的 S38–S46 之後、§1–§3 之前（不改 ABI，不必等 minor 版本）。
 
+**做好了（2027-01-02，PR #67，待合併）**：上面的清單全部在 Details 裡，另外加上框的各種時限與統計、資源 tap 的 `period`、圖的 `ros_distro`。`fw graph edit` 現在有 47 種操作。圖檔 123 個鍵、樹檔 21 個鍵各由哪個操作寫，列在 `tests/fixtures/graph_keys.yaml` 與 `tree_keys.yaml`；不能寫的 6 個寫明理由。表漏了一個鍵，fw 的測試就失敗；畫布少了一個操作，編輯器的測試就失敗。
+
 ## 5. 介面、指令、文字檔，三邊都要做得到
 
 **原則（使用者，2027-01-02：「這件事太重要了」）**：
@@ -76,6 +78,19 @@
 | 要改文字、介面沒有 | §4 的清單；參數檔 `config/*.yaml` 沒有表單（欄位、單位、上下限在 `PARAMS` 裡都有，可以產生） |
 
 **做法**：§4 之後接著做這張表；再把 `unit_commands.ts` 的測試補成雙向：`commands.md` 的每個指令都要有對應的介面，或寫明為什麼不需要（例如 `completion`、給編輯器用的 `--json`）；圖檔與樹檔的 schema 的每個鍵都要有對應的編輯操作，或寫明理由。
+
+**做好了（2027-01-02，PR #67，待合併）**：
+
+| 缺的 | 現在 |
+|---|---|
+| `fw doctor`、`fw skill --update`、`fw docs` | **fw Library** 的「…」選單 |
+| `fw data backups` / `restore` | 資源 Details 的 **Restore…** |
+| `fw rec prune` | viewer 錄製清單的 **Remove Old Recordings…**，先列出會刪哪些 |
+| `fw explain` | 畫布的問題下面的 **Why, and how to fix it** |
+| `fw params set`、參數檔的表單 | `config://` 節點的 Details 就是表單：沒有東西在跑時寫檔，讀它的框在跑時送給那個框，Commit 才寫檔 |
+| 終端機在沒有東西跑時改參數檔 | 新指令 `fw params edit` |
+
+`unit_commands.ts` 已是雙向。還沒有指令的仍然只有管理 fw 版本與映像、升級專案（host）。
 
 ### 介面的每個操作都有對應的 `fw` 指令
 
