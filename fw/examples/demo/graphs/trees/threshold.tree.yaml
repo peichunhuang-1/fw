@@ -1,0 +1,13 @@
+# Chapter 07: counts the values above the limit
+version: 1
+inputs:
+  value: { type: std_msgs/msg/Float64, mode: trigger, queue: { depth: 1000, policy: drop_oldest } }
+outputs:
+  total: { type: std_msgs/msg/Float64 }
+blackboard:
+  n: { type: fw/int32, init: 0 }
+root:
+  Sequence:
+    children:
+      - beyond: { value: "{value}", limit: 0.5, side: ABOVE }
+      - count: { n: "{n}", total: "{total}" }

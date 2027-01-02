@@ -87,6 +87,8 @@ What only the real hardware shows, such as its timing, still has to be tried on 
 
 To test blocks with their connections, run a small graph that ends by itself (`mode: job`): a driver or a file gives the data, `out://` writes the result, and a script compares the file ([Offline evaluation and job mode](../concepts/recording.md#offline-evaluation-and-job-mode)). A job does not open devices.
 
+[`fw/examples/demo/`](../../../examples/demo/) is a small project with both kinds: `tests/test_*.cpp` test its blocks one by one, and `tests/check_graphs.py` runs each of its graphs and compares what it wrote.
+
 ## Only in tests
 
 The stand-ins cannot reach a robot. `fw/testing.hpp` stops the build anywhere but in a test made by `fw_add_test()`, `fw_add_blocks()` refuses a library that brings `fw::testing`, and a block library that has it all the same is not loaded. `fw pack` leaves the tests out.

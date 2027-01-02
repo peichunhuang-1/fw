@@ -68,6 +68,7 @@ def ci_changes():
         ("pull_request", ["fw/tests/fixtures/rules/bindings.yaml"], ({"cpp", "editor"}, "", one)),
         ("pull_request", ["fw/tools/fw/spec.cpp"], ({"cpp", "deb", "lint"}, "", one)),
         ("pull_request", ["fw/CMakeLists.txt"], ({"cpp", "deb"}, "", one)),
+        ("pull_request", ["fw/examples/demo/graphs/average.graph.yaml"], ({"cpp"}, "", one)),
         ("pull_request", ["fw/examples/diffbot_fw"], (set(), "", one)),
         ("push", ["fw/examples/diffbot_fw"], ({"examples"}, "", one)),
         ("pull_request", ["docs/plans/framework/README.md", "README.md", "ui-lab/README.md"], (set(), "", one)),

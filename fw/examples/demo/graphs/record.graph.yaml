@@ -1,0 +1,11 @@
+# Chapter 05, first: records the sine. Copy out/sine.mcap to bags/ for graphs/replay.graph.yaml
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    blocks:
+      sine: { driver: SineSource }
+edges:
+  - config://sine.yaml -> sine.params
+  - sine.out           -> [out://sine.mcap, csv://recorded.csv]

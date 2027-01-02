@@ -2176,14 +2176,14 @@ inline bool register_block(BlockDescriptor d, const char* file, int line) {
 #define FW_PERIOD_OPT_catchup \
     ::fw::detail::catchup_t {}
 
-#define FW_DETAIL_REGISTER(expr)                                                         \
-    namespace {                                                                          \
-    const bool FW_PP_CAT(fw_registered_block_, __LINE__) = ::fw::detail::register_block( \
-        [] {                                                                             \
-            using namespace std::chrono_literals;                                        \
-            return expr;                                                                 \
-        }(),                                                                             \
-        __FILE__, __LINE__);                                                             \
+#define FW_DETAIL_REGISTER(expr)                                                            \
+    namespace {                                                                             \
+    const bool FW_PP_CAT(fw_registered_block_, __COUNTER__) = ::fw::detail::register_block( \
+        [] {                                                                                \
+            using namespace std::chrono_literals;                                           \
+            return expr;                                                                    \
+        }(),                                                                                \
+        __FILE__, __LINE__);                                                                \
     }
 
 #define FW_REGISTER_ALGORITHM(fn, ...) \

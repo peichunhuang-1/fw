@@ -1,0 +1,12 @@
+# Chapter 10: a block that reports its health: its dot on the canvas turns orange while the sine is outside the limits
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      sine:  { driver: SineSource }
+      check: { algorithm: check_range }
+edges:
+  - config://sine_slow.yaml -> sine.params
+  - config://range.yaml     -> check.params
+  - sine.out                -> check.value

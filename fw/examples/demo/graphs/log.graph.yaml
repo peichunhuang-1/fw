@@ -1,0 +1,19 @@
+# Chapter 09: adds the sine, each value with its time, to data/log.csv, which stays from run to run. fw keeps backups
+# of it; after a crash, Csv says which of them is good
+version: 1
+ros_distro: humble
+mode: job
+boxes:
+  main:
+    resources:
+      log: { plugin: "data://log.csv", create_if_missing: true, backup_on_open: true, keep: 3,
+             after_crash: restore_last_clean, validate: Csv }
+    blocks:
+      sine:  { driver: SineSource }
+      stamp: { algorithm: stamp_sample }
+      file:  { algorithm: CsvLog }
+edges:
+  - config://sine.yaml -> sine.params
+  - sine.out           -> stamp.value
+  - stamp.sample       -> file.sample
+  - log                -> file.file

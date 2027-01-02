@@ -1,0 +1,20 @@
+# Chapter 08: the average of what others publish, for everyone. Runs until stopped (Ctrl-C):
+#   ros2 topic pub /value std_msgs/msg/Float64 "{data: 3.0}"
+#   ros2 topic echo /mean
+#   ros2 service call /reset_average std_srvs/srv/Trigger
+version: 1
+ros_distro: humble
+boxes:
+  main:
+    blocks:
+      value:   { ros: value_in, topics: { value: /value } }
+      average: { algorithm: MovingAverage }
+      mean:    { ros: mean_out, topics: { mean: /mean } }
+      reset:   { ros: reset_in, service: { name: /reset_average, timeout: 2s } }
+      bridge:  { algorithm: ResetBridge }
+edges:
+  - config://average.yaml -> average.params
+  - value.value           -> average.in
+  - average.mean          -> mean.mean
+  - reset.call            -> bridge.request
+  - bridge.reset          -> average.reset
