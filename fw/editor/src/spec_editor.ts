@@ -25,9 +25,7 @@ import type {
 import { filterSpecBySchema, isBlockKind } from "../shared/spec_protocol";
 import { declaredParams, ownHeaders, tagTypes } from "../shared/type_tags";
 import type { BuildSteps } from "./block_ui";
-import { BUILD_TIMEOUT_MS, buildProject, offerBuild } from "./block_ui";
-import type { FwRun } from "./fw_process";
-import { runFw } from "./fw_process";
+import { buildProject, offerBuild, runBuild } from "./block_ui";
 import type { GraphEditor } from "./graph_editor";
 import { layoutPath } from "./layout";
 import { readPackageName } from "./library_model";
@@ -112,14 +110,7 @@ export class SpecEditorSession {
   tell = (message: string): void => void vscode.window.showInformationMessage(message);
   confirmBuild = async (message: string, actions: string[]) =>
     vscode.window.showInformationMessage(message, ...actions);
-  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], {
-      cwd: workspace,
-      env,
-      signal,
-      program: "colcon",
-      timeoutMs: BUILD_TIMEOUT_MS,
-    });
+  build: BuildSteps["build"] = runBuild;
   openFile = async (absPath: string, line?: number, col?: number): Promise<void> => {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(absPath));
     const ln = Math.max(0, (line ?? 1) - 1);

@@ -1,7 +1,7 @@
 // A graph running from the editor. fw launch writes to a file and not to a pipe of ours: it must outlive this
 // window (a reload comes back to it), and a closed pipe would end what writes to it. A terminal follows the file.
 import type { ChildProcess } from "node:child_process";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -9,8 +9,8 @@ import { StringDecoder } from "node:string_decoder";
 import * as vscode from "vscode";
 import type { BoxFailure } from "../shared/protocol";
 import type { BoxInfo } from "./agent_client";
+import { fwRunProblem, runFw } from "./fw_process";
 import { LaunchLog, rotateLogs } from "./launch_log";
-import { isFwLaunch } from "./run_state";
 
 const FOLLOW_MS = 200;
 const WATCH_MS = 500;
@@ -25,12 +25,6 @@ export function projectRoot(file: string): string {
     if (up === dir) return path.dirname(file);
     dir = up;
   }
-}
-
-function commandOf(pid: number): Promise<string> {
-  return new Promise((resolve) =>
-    execFile("ps", ["-o", "command=", "-p", String(pid)], (_, out) => resolve(out?.trim() ?? "")),
-  );
 }
 
 export class GraphRun {
@@ -56,6 +50,7 @@ export class GraphRun {
 
   constructor(
     readonly file: string,
+    private env: () => Promise<NodeJS.ProcessEnv | string>, // what fw runs with, or why it cannot
     private changed: () => void,
   ) {
     const dir = path.join(projectRoot(file), ".fw", "launch");
@@ -144,27 +139,23 @@ export class GraphRun {
     }
   }
 
-  async stop(boxes: BoxInfo[]) {
+  // Our own fw launch may have no box yet, and fw stop goes by the boxes: it gets the signal from here
+  async stop() {
     if (this.stopping) return; // one signal: its own flow takes it from there
     this.failure = null;
+    this.stopping = true;
     if (this.child) {
-      this.stopping = true;
       this.child.kill("SIGINT");
       return this.changed();
     }
-    const pids = [...new Set(boxes.flatMap((b) => (b.launch_pid === null ? [] : [b.launch_pid])))];
-    for (const pid of pids) {
-      if (!isFwLaunch(await commandOf(pid))) {
-        this.failure = `process ${pid} that started this graph is not fw launch any more; stop its boxes yourself`;
-        return this.changed();
-      }
-    }
-    try {
-      for (const pid of pids) process.kill(pid, "SIGINT");
-      this.stopping = pids.length > 0;
-    } catch (e) {
-      this.failure = `could not stop the graph: ${(e as Error).message}`;
-    }
+    this.changed();
+    const args = ["stop", this.file, "--no-wait"];
+    const env = await this.env();
+    const why =
+      typeof env === "string" ? env : fwRunProblem(args, await runFw(args, { cwd: path.dirname(this.file), env }));
+    if (why === null || this.boxes.length === 0) return; // asked to, or it ended by itself meanwhile
+    this.stopping = false;
+    this.failure = why;
     this.changed();
   }
 
@@ -230,7 +221,7 @@ export class GraphRun {
           this.follower = undefined;
         },
         handleInput: (data: string) => {
-          if (data === "\x03") void this.stop(this.boxes);
+          if (data === "\x03") void this.stop();
         },
       },
     });

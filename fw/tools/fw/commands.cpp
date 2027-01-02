@@ -41,6 +41,10 @@ const std::vector<Command>& commands() {
          "fw launch <graph> [--profile dev|prod] [--target real|sim] [--instance <name>]\n"
          "          [--runtime-dir <dir>] [-o <file>] [--no-run] [--for-install]\n",
          "-o writes the launch file there, --no-run only writes it; --for-install writes the one a .deb has.\n"},
+        {"build", kCore, "", "Build this project's package with colcon", build,
+         "fw build [--root <project>] [--workspace <dir>]\n",
+         "Runs colcon build --packages-select <package> in the workspace: the nearest folder above the project that\n"
+         "has install/setup.bash, else the project itself. Source install/setup.bash afterwards, as after colcon.\n"},
         {"manifest", kCore, "[...]", "Build or inspect merged fw package manifests", manifest,
          "fw manifest [--all] [--json]\n"
          "fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--version <ver>]\n"
@@ -105,6 +109,24 @@ const std::vector<Command>& commands() {
         {"help", kDocs, "[<command>]", "Show this list, or a command's options", help,
          "fw help [<command>]   (or --help / -h on any command; fw --version)\n", ""},
 
+        {"ps", kRuntime, "[--json]", "List the graphs that run on this machine, and their boxes", ps,
+         "fw ps [--json]\n", ""},
+        {"stop", kRuntime, "[<graph>]", "Stop a running graph, as Ctrl-C at its fw launch does", stop,
+         "fw stop [<graph>] [--timeout <s>] [--no-wait]\n",
+         "Returns once every box has stopped, or fails after --timeout (60 s). Without a graph: the only one running.\n"},
+        {"stats", kRuntime, "[<graph>]", "Rates, counts and losses of a running graph's ports and topics", stats,
+         "fw stats [<graph>] [--box <box>] [--json]\n",
+         "Two samples a second apart. --json: both, as the boxes send them.\n"},
+        {"tap", kRuntime, "[<graph>] [...]", "List or switch the taps of a running graph", tap,
+         "fw tap [<graph>]\n"
+         "fw tap [<graph>] --output <block.port> | --trace <tree> | --key <tree>/<key> | --resource <name>\n"
+         "       [--record on|off] [--publish on|off] [--period <n>ms|s]\n",
+         "The first lists what can be tapped. A switch that is not named stays; the graph file is not changed.\n"
+         "--period: how often a resource is sampled.\n"},
+        {"crashes", kRuntime, "[<graph>]", "The latest crashes of boxes, or --clear them", crashes,
+         "fw crashes [<graph>] [--json]\n"
+         "fw crashes <graph> --clear\n",
+         ""},
         {"params", kRuntime, "set|diff|commit|discard", "Inspect and commit runtime parameter changes", params,
          "fw params set [--runtime-dir <dir>] [--root <project>] [<instance>:]config://<file>#/<key> <value>\n"
          "fw params diff|commit|discard [--runtime-dir <dir>] [--group <g>] [--root <project>]\n"

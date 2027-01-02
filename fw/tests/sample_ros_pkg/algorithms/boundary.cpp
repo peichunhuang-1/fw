@@ -56,6 +56,10 @@ void pose_offset(const geometry_msgs::msg::PoseStamped& in, const sample::Offset
     out = in;
     out.pose.position.z += o.dz;
 }
+// Keeps the last position in a resource, for what reads or taps one
+void pose_mark(const geometry_msgs::msg::PoseStamped& in, fw::Write<sample::Pose2> spot) {
+    *spot = {in.pose.position.x, in.pose.position.y};
+}
 // Stands for a block with global state (RESTART_PROCESS): a cleanup of its box restarts the process
 struct PoseGlobal {
     void on_pose(const geometry_msgs::msg::PoseStamped&) {}
@@ -126,6 +130,8 @@ FW_REGISTER_ALGORITHM(pose_offset,
                       INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest)),
                              ("offset", sample::Offset, latest)),
                       OUTPUTS(("out", geometry_msgs::msg::PoseStamped)));
+FW_REGISTER_ALGORITHM(pose_mark, INPUTS(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest))),
+                      RESOURCES(("spot", sample::Pose2, write)));
 FW_REGISTER_ALGORITHM_CLASS(PoseGlobal,
                             ON(("pose", geometry_msgs::msg::PoseStamped, trigger, QUEUE(8, drop_oldest)),
                                &PoseGlobal::on_pose),

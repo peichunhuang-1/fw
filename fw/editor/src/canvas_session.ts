@@ -8,9 +8,8 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { CanvasToPage, Positions, Probe, Target } from "../shared/protocol";
 import { WORLD_ID } from "../shared/protocol";
-import { BUILD_TIMEOUT_MS, pickTypeRow } from "./block_ui";
-import type { FwRun } from "./fw_process";
-import { runFw } from "./fw_process";
+import type { BuildSteps } from "./block_ui";
+import { pickTypeRow, runBuild } from "./block_ui";
 import type { GraphEditor } from "./graph_editor";
 import type { EditResult } from "./graph_edits";
 import { minimalChange } from "./graph_edits";
@@ -53,14 +52,7 @@ export abstract class CanvasSession<ToPage> {
   pickType = (title: string, types: TypeRow[], now?: string | null) => pickTypeRow(title, types, now);
   confirmBuild = async (message: string, actions: string[]) =>
     vscode.window.showInformationMessage(message, ...actions);
-  build = (workspace: string, pkg: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<FwRun> =>
-    runFw(["build", "--packages-select", pkg], {
-      cwd: workspace,
-      env,
-      signal,
-      program: "colcon",
-      timeoutMs: BUILD_TIMEOUT_MS,
-    });
+  build: BuildSteps["build"] = runBuild;
   // The layout file: where the nodes are, the lines of the last automatic layout, and (a graph's) the ports each
   // group's folded node shows. layoutText is what the file holds as far as we know, to tell our writes
   // from someone else's.

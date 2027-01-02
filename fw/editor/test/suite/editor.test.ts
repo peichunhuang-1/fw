@@ -4098,8 +4098,8 @@ edges:
     const built: string[][] = [];
     let buildFails = false;
     const blocks = [manifestBlock("my_filter", "algorithm")];
-    session.build = async (workspace, pkg) => {
-      built.push([workspace, pkg]);
+    session.build = async (project, workspace) => {
+      built.push([project, workspace]);
       if (buildFails) return { kind: "ended", code: 2, signal: null, stdout: "", stderr: "Failed   <<< fresh_pkg" };
       installPackage(extraPrefix, "fresh_pkg", blocks);
       return { kind: "ended", code: 0, signal: null, stdout: "Summary: 1 package finished\n", stderr: "" };
@@ -4155,7 +4155,7 @@ edges:
         assert.match(text, /INPUTS\(\("x", std::int32_t, trigger\)\),\s+OUTPUTS\(\("y", double\)\)/);
         assert.doesNotMatch(text, /TODO_/);
         await editedTo(uri, (t) => /my_filter_1: \{ algorithm: my_filter \}/.test(t));
-        assert.deepEqual(built, [[root, "fresh_pkg"]]);
+        assert.deepEqual(built, [[root, root]]);
         assert.match(offered[0]!, /my_filter is written\. Build fresh_pkg now\?/);
         await until(
           "placed in graph",
@@ -4275,8 +4275,8 @@ edges:
       buildFails = false;
       assert.equal(await session.buildNow(), true);
       assert.deepEqual(
-        built.slice(2).map((b) => b[1]),
-        ["fresh_pkg", "fresh_pkg"],
+        built.slice(2).map((b) => b[0]),
+        [root, root],
       );
       assert.equal(await count(session, "#edit-error"), 0, "a build that worked takes the failure away");
       assert.equal(offered.length, asked);
@@ -4328,8 +4328,8 @@ edges:
         firstEnv: async () => ({ ROS_DISTRO: "humble" }),
         output: { appendLine() {}, append() {}, show() {} } as never,
         confirmBuild: async () => undefined,
-        build: async (workspace, pkg, env) => {
-          ran.push([workspace, pkg, env.ROS_DISTRO]);
+        build: async (project, workspace, env) => {
+          ran.push([project, workspace, env.ROS_DISTRO]);
           return { kind: "ended", code: 0, signal: null, stdout: "", stderr: "" };
         },
         tell() {},
@@ -4337,7 +4337,7 @@ edges:
         fail: (e) => void fails.push(e),
       };
       assert.equal(await buildProject(steps), true);
-      assert.deepEqual(ran, [[path.join(root, "never"), "fresh_pkg", "humble"]]);
+      assert.deepEqual(ran, [[root, path.join(root, "never"), "humble"]]);
       steps.firstEnv = async () => "the project was never built, and this window has no ROS_DISTRO";
       assert.equal(await buildProject(steps), false);
       assert.match(

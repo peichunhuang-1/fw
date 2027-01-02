@@ -44,6 +44,7 @@ fw manifest --package <pkg> [--source-dir <dir>] [--install-dir <dir>] [--versio
 fw packages [--json]                            shows AMENT_PREFIX_PATH overlay order, discovered fw packages, shadowed prefixes & ABI
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 exports a project as an apt-installable .deb (default prefix /opt/ros/$ROS_DISTRO)
+fw build [--root <project>] [--workspace <dir>]  builds the project's package (with colcon build)
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -52,6 +53,15 @@ fw explain <code> [--json] | fw explain --list [--json]
                                                 what a fw check diagnostic code means, when it happens, and a minimal fix
 fw launch <graph> [-o <file>] [--no-run] [--for-install] [--profile dev|prod] [--target real|sim] [--instance <name>] [--runtime-dir <dir>]
                                                 generates a launch file and runs it
+fw ps [--json]                                  lists the graphs that run on this machine, and their boxes
+fw stop [<graph>] [--timeout <s>] [--no-wait]   stops a running graph, as Ctrl-C at its fw launch does
+fw stats [<graph>] [--box <box>] [--json]       rates, counts and losses of a running graph's ports and topics
+fw tap [<graph>]                                lists what can be tapped, and the switches as they are
+fw tap [<graph>] --output <block.port> | --trace <tree> | --key <tree>/<key> | --resource <name>
+       [--record on|off] [--publish on|off] [--period <n>ms|s]
+                                                switches a tap of the running graph; the graph file stays
+fw crashes [<graph>] [--json]                   the latest crashes of boxes
+fw crashes <graph> --clear                      clears this graph's crashes
 fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 looks at the running simulated world; starts nothing
 fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value>
@@ -80,6 +90,14 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 `--target` chooses where the graph runs ([Simulation](../concepts/sim.md#running)): `real` (default) on the hardware, `sim` in the simulated world, driving the robot the graph's `robots:` names. When the world has several robots of its kind, `--instance` names one of them; it overrides the `instance` of the robot's `robots:` entry. A graph has a sim target when it has `sim:` or a block bound to the world. Without `--target`, `fw check` checks the real target and, for a graph with a sim target, the sim target too, marking what only one of them finds with `real target:` or `sim target:` (what both find is not marked). For such a graph `fw launch` writes both as the defaults of the launch file's arguments `target` and `instance`.
 
 `fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]` looks at the running simulated world without starting anything: its name, mode, robots and `/clock` (how many a second, and how fast against the wall). Given a graph, it also runs the checks a box runs before it starts: whether the graph may run in this world, which robot it would drive, and whether the world publishes each sensor topic the graph binds and subscribes to each command topic. When there is no world, it says which `ROS_DOMAIN_ID` and RMW it looked with. Exit code 0 when all is well. `--json` is for the editor's world node.
+
+`fw ps`, `fw stop`, `fw stats`, `fw tap` and `fw crashes` look at and operate running graphs, and do what the editor does. They ask [`fw_agent`](../concepts/tools-agent.md#fw_agent), and except for `fw crashes`, which reads the crash log, never start it. Without `<graph>` they mean the only graph that runs; when several run, they list them and ask for one.
+
+- `fw stop` sends SIGINT to the `fw launch` that started the graph, and returns once every box has stopped. After `--timeout` (60 seconds by default) it exits with 1, while the graph goes on stopping. `--no-wait` returns once the signal is sent. Boxes started by `ros2 launch` or by `fw_container` itself are left alone: `fw stop` says which processes they are.
+- `fw stats` takes two samples a second apart for its rates; `--json` prints both as they came. What the fields mean: [Runtime statistics](../concepts/tools-agent.md#runtime-statistics).
+- `fw tap` is for this run only: a switch that is not named stays as it is, and the graph file does not change. For a tap in every run, write it in the graph's `taps:` ([tap](../concepts/recording.md#tap)). `--record on` needs `tap_record: true` on the box; a resource needs `--period`, how often to sample it.
+
+`fw build` runs `colcon build --packages-select <package>` in the workspace, and its exit code is colcon's. The workspace is the nearest folder above the project that has an `install/setup.bash`, or the project itself when none has; `--workspace` names another. Run `source install/setup.bash` yourself after it: a command cannot change the shell that called it.
 
 `fw robots root [--json]` shows the fixed robots root path and mount status (`~/.local/share/fw/assets/robots` on the host, mounted read-only at `/robots` in the dev container, managed by `fw_sim`). `fw robots list [--json]` lists available robots under `/robots` with validation and git status, and the sensors and actuators skipped because their kind is not known. `fw robots migrate` updates an older project's `.devcontainer/devcontainer.json` to mount the fixed root (takes effect after a Rebuild Container; [Simulation](../concepts/sim.md#the-robot-and-the-world)).
 

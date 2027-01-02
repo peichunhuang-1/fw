@@ -1703,8 +1703,8 @@ root:
     const prefix = path.join(root, "install");
     const built: string[][] = [];
     let installed: ReturnType<typeof installPackage> | undefined;
-    session.build = async (workspace, pkg) => {
-      built.push([workspace, pkg]);
+    session.build = async (project, workspace) => {
+      built.push([project, workspace]);
       installed = installPackage(prefix, "leaf_pkg", [
         manifestBlock("is_clear", "algorithm", { bt_kind: "condition" }),
       ]);
@@ -1761,7 +1761,7 @@ root:
           () => told.length,
           (n) => n === 1,
         );
-        assert.deepEqual(built, [[root, "leaf_pkg"]]);
+        assert.deepEqual(built, [[root, root]]);
         assert.match(offered[0]!, /is_clear is written\. Build leaf_pkg now\?/);
         assert.match(told[0]!, /is_clear is built: drag it from the palette/);
         await until(
