@@ -1,6 +1,6 @@
 # 小修與文件整理計畫（手把之前）
 
-> 狀態：2026-12-26 建立。**第 1 節都已實作，除了 S37（`validate`、`copy_on_open` 隨教學做，其餘移出）與移出的 S1、S3**：S2、S4–S13 已合併；S24、S27、S30（fw 這邊）、S33(a)、S34、S35 在 C++ 的 PR #57（2027-01-02 合併）；S14–S23、S25、S26、S28、S29、S30（編輯器這邊）、S31、S32、S36 在編輯器的 PR #58（2027-01-02 合併）。剩下第 2 節的文件重整與第 3 節的教學。排在 [2026-12-20 中長期計畫](2026-12-20-plan-roadmap.md) 的第 2.5 組之後、第 3 組（手把與學習類 block）之前。
+> 狀態：2026-12-26 建立。**第 1 節都已實作，除了 S37（`validate`、`copy_on_open` 隨教學做，其餘移出）與移出的 S1、S3**：S2、S4–S13 已合併；S24、S27、S30（fw 這邊）、S33(a)、S34、S35 在 C++ 的 PR #57（2027-01-02 合併）；S14–S23、S25、S26、S28、S29、S30（編輯器這邊）、S31、S32、S36 在編輯器的 PR #58（2027-01-02 合併）。**第 3 節的教學也寫好了（2027-01-02）**：十章都已改寫、圖已重拍；範例專案（T0）與 S37 的兩項各有一個 PR 要合併。剩下第 2 節的文件重整、做教學時查到的 S38–S46，以及把教學搬進 `fw/docs/`。排在 [2026-12-20 中長期計畫](2026-12-20-plan-roadmap.md) 的第 2.5 組之後、第 3 組（手把與學習類 block）之前。
 >
 > 來源：使用者逐頁檢閱中文文件（`fw/docs/`）並全功能實測 `fw` 時記錄的缺口、易用性小修與文件重整項目。中文文件定案後，依規範逐頁同步英文版（`fw/docs/en/`）。
 
@@ -32,20 +32,21 @@
 > | S11 | 02 §6 內文（sync_exact 時 slop 變灰） | 已改寫 |
 > | S12 | 02 §7.1 內文、圖 `resource_access_menu.png`、`resource_file_access_menu.png` | 已改寫、圖已重拍 |
 > | S13 | 02 §4.1 queue、圖 `trigger_input_editor.png`、`add_two_trigger.png`、`actuator_watchdog.png` | 已改寫、圖已重拍 |
-> | S14 | 07 §7 📝（說明列了 trigger、sync） | 已刪除；圖 `bt_input_role_menu.png`、`bt_condition_role_menu.png` 隨 T0 重拍 |
-> | S15 | 07 §10 ⚠️（切 bt_condition 默默丟輸出） | 文字已改寫；圖 `bt_condition.png` 隨 T0 重拍 |
-> | S16 | 07 §14 ⚠️ 與 💡（「renaming」訊息、改走 Data 視圖） | 07 §13、§14、§16 文字已改寫；圖 `tree_key_role_menu.png`、`tree_input_details.png` 等隨 T0 重拍，埠的選單與 `+ input` 的清單要各補一張，文字不再用到的四張（`tree_leaf_ports`、`tree_data_view`、`tree_input_conflict`、`tree_key_to_input_confirm`）屆時刪掉 |
-> | S17 | 08 §9 📝（忽略 No handlers known） | 已刪除；圖 `graph_ros_input_details.png` 隨 T0 重拍 |
-> | S18 | 08 §6 📝（選單沒有 `fw::TransformStamped`） | 已改寫；圖 `tf_output_types.png` 隨 T0 重拍 |
-> | S19 | 09 §8 ⚠️（兩個 false）、截圖 `service_bool_init.png` | 已刪除；圖隨 T0 重拍 |
-> | S20 | 09 §9 Persist 表格（default 與 ask 相同）、截圖 `params_persist_menu.png` | 已改寫；圖隨 T0 重拍 |
+> | S14 | 07 §7 📝（說明列了 trigger、sync） | 已刪除、圖已重拍 |
+> | S15 | 07 §10 ⚠️（切 bt_condition 默默丟輸出） | 已改寫、圖已重拍 |
+> | S16 | 07 §14 ⚠️ 與 💡（「renaming」訊息、改走 Data 視圖） | 07 §11–§17 已改寫、圖已重拍，不再用到的已刪 |
+> | S17 | 08 §9 📝（忽略 No handlers known） | 已刪除、圖已重拍 |
+> | S18 | 08 §6 📝（選單沒有 `fw::TransformStamped`） | 已改寫、圖已重拍 |
+> | S19 | 09 §8 ⚠️（兩個 false）、截圖 `service_bool_init.png` | 已刪除（連同那張圖） |
+> | S20 | 09 §9 Persist 表格（default 與 ask 相同）、截圖 `params_persist_menu.png` | 已改寫、圖已重拍 |
 > | S21 | 09 §2 ⚠️（切 kind 表單重來）、09 §10 ⚠️（desc 被帶過去） | §2 已改寫，§10 已刪除 |
-> | S22 | 09 §11 ⚠️（rundb_validator.cpp） | 已刪除，程式碼的函式名稱已改；圖 `file_validator_overview.png` 隨 T0 重拍 |
-> | S23 | 09 §4 ⚠️（no type is given）、截圖 `type_crosses_boxes.png` | 已刪除；圖隨 T0 重拍 |
+> | S22 | 09 §11 ⚠️（rundb_validator.cpp） | 已刪除、圖已重拍 |
+> | S23 | 09 §4 ⚠️（no type is given）、截圖 `type_crosses_boxes.png` | 已刪除、圖已重拍 |
 > | S24 | 02 §5.2 ⚠️（`fw::TfBuffer` 要自己打、自己加 include 與函式庫） | 已刪除 |
-> | S25、S26、S28、S31 | 沒有寫到；02–09 的 New Block 截圖是舊的版面 | 隨 T0 重拍 |
-> | S30 | 沒有寫到 | 隨 T2 寫 |
-> | S32 | 08 §6、§9、§10（選項只寫 YAML） | 文字已改寫；截圖是 T7 |
+> | S25、S26、S28、S31 | 沒有寫到；02–09 的 New Block 截圖是舊的版面 | 圖已重拍 |
+> | S30 | 沒有寫到 | 10 §2（自動完成與說明各一張圖） |
+> | S32 | 08 §6、§9、§10（選項只寫 YAML） | 已改寫、圖已重拍 |
+> | S37 | 09 §11（`validate` 只能手改） | 已改寫、加圖；它的 PR 合併後才和畫面一致 |
 
 | # | 項目 | 現象 | 查到的原因與方向 |
 |---|---|---|---|
@@ -81,6 +82,22 @@
 | S35 | 把輸出標成 device 時，`SAFE_STOP` 沒有送它 | 在已有的 class 上勾選輸出的 **device**，寫出的是 `SAFE_STOP(&X::safe_stop)`，少了 `EMITS("out")`，函式也沒有這個參數；之後再勾另一個輸出也不會更新。`fw check` 會擋下這樣的圖，但只能自己改程式 | **完成（2027-01-01）**：做 S27 時查到，一起修。`SAFE_STOP` 的 `EMITS` 與函式的參數跟著 spec 的 `device: true`，檔案原本的順序與參數寫法留著；只改 device 或 watchdog 時，也不再重寫沒變的埠。 |
 | S36 | 沒有 `handlers` 的 spec 會換掉檔案裡的 handler | 對已有的 class 或 device 套用沒有 `handlers`（或 `[]`）的 spec，fw 改用自己命名的空 handler：`ON_EMERGENCY` 變成一般的 `ON`，`SAFE_STOP` 變成什麼都不送的空函式，device 的寫入函式也變成空的。原本的函式留在檔案裡，但不再被呼叫；只有 `todo` 的「removed handler ... from registration」提到 | 只有自己寫 spec 的人（含 Claude Code）會遇到，編輯器一定送出完整的 `handlers`。方向：(a) 和 S27 一樣拒絕，並列出檔案的 handler；(b) 沒寫就保留檔案的。2027-01-01 做 S27 時查到。**決定（2027-01-01）**：(a)，放進編輯器的 PR；清單已經由 S27 做好，改動很小。 **完成（2027-01-02）**：照決定。完全沒寫 `handlers`，或漏掉觸發輸入、device 讀取、`SAFE_STOP` 的 handler，而檔案裡有自己的，就拒絕，並列出要放進 `handlers` 的內容。寫 `"handlers": []` 仍可以拿掉自己加的 handler。 |
 | S37 | 圖檔還有只能改文字的設定 | 2027-01-02 盤點後列在 [limits.md](../../fw/docs/reference/limits.md)：框的 `priority`、`on_crash`、`stop_timeout` 等；block 的 `threads`、`max_wait`、`input_timeout`、`watchdog`、`actuate`、`period`、`max_restarts`、`restart_window`，內建 block 的 `op`、`init`；資源的 `copy_on_open`、`validate`；連線的 `link`；寫入資源的 `queue`；圖的 `mode`、`cores`；tap 的 `checkpoint` | 照 UI 原則放進 Details：值固定的用選單（`validate` 列出專案註冊的 file_validator，`on_crash` 列出各種處置），寫入時保留註解，和預設值相同的不寫。教學 09 §11 要用到 `validate`（T8），至少先做它與 `copy_on_open`。**決定（2027-01-02）**：這兩項隨教學先做，其餘移到 [手把之前的框架工作](2026-12-30-plan-sync-groups-and-exception-count.md) §4 |
+
+### 做教學時查到的（2026-12-31 到 2027-01-02，照著教學每一步在 UI lab 做一遍）
+
+> 都是「待定」：使用者還沒決定要不要做。教學照現在的畫面寫；做了哪一列，就改教學對應的地方。
+
+| # | 項目 | 現象 | 方向 | 教學位置 |
+|---|---|---|---|---|
+| S38 | 樹的 enum 埠選「a constant」要自己打值 | leaf 的 `side` 是 `demo/Side`（ABOVE、BELOW），選 `a constant` 後是文字框，打錯要等檢查才知道 | 已知的值用選單：enum 列出它的值，bool 列 true、false | 07 §13 |
+| S39 | **Connect a URI…** 的清單不看埠的型別 | 任何輸入都列出 `config/` 的檔案，接不起來的也列；專案自己的前綴（`csv://`）反而沒有，要選 `New URI…` 自己打 | 依型別列：參數埠列 `config://`；型別和某個 fs_plugin 的輸出或寫入埠相同時，列它的前綴與那個資料夾裡的檔案；hardware 埠列 `robot://` | 04 §3、06 §4 |
+| S40 | **Create & Build** 之後也問「Dropped outside the boxes: the box for it」 | 沒有拖拉，是從圖的 `+ New block…` 建立的，句子說不通 | 這個入口的問題改成「The box for it」 | 08 §9 |
+| S41 | 剛放進圖的 block 會蓋到 robot 卡 | 放了 block、框變大之後，和 robot 卡重疊，按 Auto layout 才分開 | 框變大時把 robot 卡往旁邊推，或 robot 卡固定在框的左邊界之外 | 各章的圖都先按了 Auto layout |
+| S42 | Preview 分頁寫「Fix errors above」 | 錯誤在旁邊的 Problems 分頁（寬的視窗才在上面） | 改成「Fix the errors in Problems」 | 沒有寫到 |
+| S43 | **Add robot…** 沒有列出專案自己的機器人 | 專案有 `robots/test_motor/robot.yaml`，清單只有 `/robots` 的與 `A robot.yaml…`，要用檔案對話框去找 | 清單加上專案 `robots/*/robot.yaml` | 09 §10 |
+| S44 | hardware 的 **Import all** 留下範例欄位 | 從 robot.yaml 匯入後，新頁面附的範例 `wheel_radius` 還在，要自己刪 | 範例欄位沒有動過時，匯入就取代它 | 09 §10 |
+| S45 | 檔案資源的訊息裡路徑有兩個斜線 | `…/demo//data/log.csv`；只是不好看 | 組路徑時去掉多的斜線 | 沒有寫到 |
+| S46 | 圖的 `mode: job` 只能改文字 | 圖的 Details 只有 `use_sim_time` | 已在 S37 移出的部分（[手把之前的框架工作](2026-12-30-plan-sync-groups-and-exception-count.md) §4），列在這裡是因為每一章的 demo 都用到它，建議先做 | 02 §13、04 §8 |
 
 ## 2. 文件重整與補強（依頁面記錄）
 
@@ -174,12 +191,12 @@
 
 | # | 章 | 項目 | 說明 |
 |---|---|---|---|
-| T0 | 全部 | 每章一個專門教學用的 block，附測試 | **決定（2027-01-01）**：不串成故事，每章一個獨立的小 block，後面的章可以重用前面的。放在 `fw/examples/` 的新範例專案，ctest 與 CI 都跑，教學貼的程式碼與能跑的一致。單元測試用 S34 的替身，組合測試用 `mode: job` 的小圖（讀檔、寫 `out://`、與預期檔比對）；device 在 job 模式不被呼叫，用一般的圖跑幾秒。02 `moving_average`（最近 N 筆的平均，N 從參數）；03 `sim_motor`（程式裡的一階馬達：寫目標速度、每 10 ms 讀回）；04 `sine_source`（正弦波，送滿 N 筆就 eos）；05 `sine_replay`（重播 04 的錄檔，筆數與數值相同）；06 `csv://`（讀寫 CSV，與 02 組成 CSV → 平均 → CSV）；07 `threshold` 樹（condition `above`、action `count`，比對每次的 status）；08 `avg_in`、`avg_out` 與 `reset` 服務（Python 送、收、呼叫）；09 `AverageParams`、`MotorSpec`（hardware）、`Mode`（enum）、`Sample.msg`、`Reset` 服務、CSV 的 file_validator，由用到它們的 block 一起測 |
-| T1 | 04 §3 | driver 的參數怎麼接 config 檔：只有 YAML | 改成在圖上操作的截圖：把 block 放進圖、從 palette 或右鍵接 `config://`、選檔案；YAML 附在後面 |
-| T2 | 新的一章 | `ctx` 能做什麼 | 四種 context（algorithm 的 `Context`、driver、plugin、device 的讀取）各有什麼函式、什麼時候能用（例如 `parallel_for` 裡不能用 `ctx`）；與 S30 的自動完成一起做 |
-| T3 | 05 §5 | mcap driver 放進圖：只有文字與 YAML | 兩個詢問（選錄檔、選 topic）與 **Change…** 都截圖；錄檔的 topic 怎麼對到輸出埠寫清楚：埠依型別列出可播的 topic、三種來源的 channel 名稱怎麼讀、同型別多個 topic 時怎麼選、之後怎麼改 |
-| T4 | 05 §6、09 §9、§10 | 參數與 hardware 怎麼接：只有 YAML | 同 T1：`config://`、`robot://<robot>/hardware` 在圖上怎麼接，截圖 |
-| T5 | 06 §1、§6 | 為什麼要寫 plugin，而不是在 block 裡自己用 fstream | 說清楚 fw 幫了什麼：檔案放在哪（前綴就是專案資料夾，路徑由 fw 解析、打包時一起帶走）、誰可以讀（多個 block 共用一份）、變動時重讀、寫入有佇列與 degraded、錄製與重播看得到；以及目前沒有做的（寫到一半當掉的保護，S33）。內容依 S33 的決定 |
-| T6 | 07 §15 | tree 放進圖：只有 YAML | 截圖：從 palette 拖進 tree、把上游的輸出接到它的 `battery`、看它的 `status` |
-| T7 | 08 §10 | ROS 邊界的選項：只有 YAML | S32 已做好（2027-01-02）、文字已改寫，還差截圖 |
-| T8 | 09 §11 | file_validator 怎麼用：只有 YAML | 截圖：在圖上的 `fw::File` 資源 Details 選 `validate`。介面還沒有它：S37 |
+| T0 | 全部 | 每章一個專門教學用的 block，附測試 | **決定（2027-01-01）**：不串成故事，每章一個獨立的小 block，後面的章可以重用前面的。放在 `fw/examples/` 的新範例專案，ctest 與 CI 都跑，教學貼的程式碼與能跑的一致。單元測試用 S34 的替身，組合測試用 `mode: job` 的小圖（讀檔、寫 `out://`、與預期檔比對）；device 在 job 模式不被呼叫，用一般的圖跑幾秒。02 `moving_average`（最近 N 筆的平均，N 從參數）；03 `sim_motor`（程式裡的一階馬達：寫目標速度、每 10 ms 讀回）；04 `sine_source`（正弦波，送滿 N 筆就 eos）；05 `sine_replay`（重播 04 的錄檔，筆數與數值相同）；06 `csv://`（讀寫 CSV，與 02 組成 CSV → 平均 → CSV）；07 `threshold` 樹（condition `above`、action `count`，比對每次的 status）；08 `avg_in`、`avg_out` 與 `reset` 服務（Python 送、收、呼叫）；09 `AverageParams`、`MotorSpec`（hardware）、`Mode`（enum）、`Sample.msg`、`Reset` 服務、CSV 的 file_validator，由用到它們的 block 一起測 **完成（2027-01-02，PR 待合併）**：`fw/examples/demo/`，九張圖；有程式碼的 block 都有單元測試，`SineReplay`、`CsvLog` 與 ROS 的三個由圖的測試比對輸出；`demo_project` 測試建置它並跑每一張圖。和草案不同的：數值是 `std_msgs/msg/Float64`；樹的 condition 是 `beyond`，enum 是 `Side`；ROS block 叫 `value_in`、`mean_out`、`reset_in`；多了幾個小幫手（`PlaySeries`、`ResetBridge`、`stamp_sample`、`CsvLog`、`SpeedCommand`）與第 10 章的 `check_range`；「CSV → 平均 → CSV」跑到按停止為止。教學的程式碼由 `tools/demo_code.py` 從這個專案填入，`--check` 檢查有沒有過期。 |
+| T1 | 04 §3 | driver 的參數怎麼接 config 檔：只有 YAML | 改成在圖上操作的截圖：把 block 放進圖、從 palette 或右鍵接 `config://`、選檔案；YAML 附在後面 **完成（2027-01-02）** |
+| T2 | 新的一章 | `ctx` 能做什麼 | 四種 context（algorithm 的 `Context`、driver、plugin、device 的讀取）各有什麼函式、什麼時候能用（例如 `parallel_for` 裡不能用 `ctx`）；與 S30 的自動完成一起做 **完成（2027-01-02）**：第 10 章 `10_context`，含自動完成的圖、`report`、`parallel_for`、不能用 `ctx` 的地方，範例是 `check_range`。 |
+| T3 | 05 §5 | mcap driver 放進圖：只有文字與 YAML | 兩個詢問（選錄檔、選 topic）與 **Change…** 都截圖；錄檔的 topic 怎麼對到輸出埠寫清楚：埠依型別列出可播的 topic、三種來源的 channel 名稱怎麼讀、同型別多個 topic 時怎麼選、之後怎麼改 **完成（2027-01-02）** |
+| T4 | 05 §6、09 §9、§10 | 參數與 hardware 怎麼接：只有 YAML | 同 T1：`config://`、`robot://<robot>/hardware` 在圖上怎麼接，截圖 **完成（2027-01-02）** |
+| T5 | 06 §1、§6 | 為什麼要寫 plugin，而不是在 block 裡自己用 fstream | 說清楚 fw 幫了什麼：檔案放在哪（前綴就是專案資料夾，路徑由 fw 解析、打包時一起帶走）、誰可以讀（多個 block 共用一份）、變動時重讀、寫入有佇列與 degraded、錄製與重播看得到；以及目前沒有做的（寫到一半當掉的保護，S33）。內容依 S33 的決定 **完成（2027-01-02）** |
+| T6 | 07 §15 | tree 放進圖：只有 YAML | 截圖：從 palette 拖進 tree、把上游的輸出接到它的 `battery`、看它的 `status` **完成（2027-01-02）** |
+| T7 | 08 §10 | ROS 邊界的選項：只有 YAML | S32 已做好（2027-01-02）、文字已改寫，還差截圖 **完成（2027-01-02）** |
+| T8 | 09 §11 | file_validator 怎麼用：只有 YAML | 截圖：在圖上的 `fw::File` 資源 Details 選 `validate`。介面還沒有它：S37 **完成（2027-01-02）**：S37 的 `validate` 與 `copy_on_open` 做好了（PR 待合併）。 |

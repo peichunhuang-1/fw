@@ -1,6 +1,6 @@
 # 手把之前的框架工作：多組 sync、例外次數、安全寫入、圖檔設定、指令、ROS 名稱
 
-> 狀態：2026-12-30 建立，2027-01-02 加入 §4–§6，**未開始**。使用者定的先後（2027-01-02）：排在 [遙控與學習類 block](2026-12-23-plan-learning-and-teleop.md) 之前。
+> 狀態：2026-12-30 建立，2027-01-02 加入 §4–§6。**§6 已合併（PR #59）；§5 的指令、圖與樹的編輯已做好（#60–#62，由 #63 帶進 main）**；§1–§4 未開始。使用者定的先後（2027-01-02）：排在 [遙控與學習類 block](2026-12-23-plan-learning-and-teleop.md) 之前。
 >
 > §1–§3 從 [小修計畫](2026-12-26-plan-small-fixes.md) 的 S1、S3、S33(b) 移來，都要改 ABI（descriptor 或 context 的 vtable），只能進 minor 版本；§4 是 S37 剩下的部分；§5、§6 是使用者 2027-01-02 提出的。§6 改 topic 的名稱，也適合在 minor 版本做。
 
@@ -66,14 +66,16 @@
 |---|---|---|
 | 新專案、新 block / 型別、改 block、adapter、檢查、Run（含 real / sim）、匯出 launch、匯出 .deb、Library、Type Doc、參數的 diff / commit / discard、樹的 XML 匯入匯出、看 world、更新 devcontainer 的掛載 | `new`、`scaffold`、`spec`、`check`、`launch`、`pack`、`packages`、`docs`、`params`、`bt`、`sim world`、`robots migrate` | 有 |
 | 錄製：清單、改名、刪除、註記、修復 | `rec` | 有 |
-| Build | 沒有；介面直接執行 `colcon build --packages-select` | 缺 |
-| 執行中的圖：看有哪些框在跑、**Stop**、即時統計、即時切換 tap、清除當機紀錄 | 沒有；`fw_agent` 已有後四項中的統計、tap、清除（`subscribe`、`tap`、`clear_crashes`），Stop 由編輯器送 SIGINT | 缺 |
-| **編輯圖檔**：加 block、連線、刪除、改名、框、group、robot、綁資源、ROS topic 與其選項、佇列、QoS、startup tap、probe、抽成子圖、config overrides… | 沒有；只在編輯器的 TypeScript（`graph_edits.ts`，約 1700 行） | **缺，最大的一塊** |
-| **編輯樹檔**：加節點、搬移、連埠、key、型別、role… | 沒有；只在 `tree_edits.ts`（約 670 行） | **缺** |
+| Build | `fw build` | 有（#60） |
+| 執行中的圖：看有哪些框在跑、**Stop**、即時統計、即時切換 tap、清除當機紀錄 | 原本沒有；畫布的 **Stop** 現在執行 `fw stop`，即時數字、tap 與當機紀錄仍直接問 `fw_agent`，指令送的是同樣的請求 | 有（#60）：`fw ps`、`stop`、`stats`、`tap`、`crashes` |
+| **編輯圖檔**：加 block、連線、刪除、改名、框、group、robot、綁資源、ROS topic 與其選項、佇列、QoS、startup tap、probe、抽成子圖、config overrides… | `fw graph new`、`edit`（35 種操作）、`extract`、`operations`；TypeScript 那份已刪掉 | 有（#61） |
+| **編輯樹檔**：加節點、搬移、連埠、key、型別、role… | `fw tree new`、`edit`（15 種操作）、`operations`；TypeScript 那份已刪掉 | 有（#62） |
 | 管理 fw 版本與映像、升級專案（host 擴充功能） | 沒有；主機上通常沒有 `fw`，要另外決定放在哪 | 待定 |
 | 畫面本身：節點位置、自動排版、開檔、顯示資料夾 | 不需要 | — |
 
 **決定（2027-01-02）**：介面的每個操作都走 `fw`，圖檔與樹檔的編輯寫進 C++ 的 `fw`（不包裝 TypeScript）。順序是 A（§6 隱藏名稱）→ B（執行中的指令）→ C（圖的編輯）→ D（樹的編輯）→ 教學，各一個 PR。Block 編輯器早就走 `fw scaffold` 與 `fw spec apply`；這次搬的只改 YAML，不碰使用者的 C++，要防的是弄丟註解與排版。
+
+**完成（2027-01-02）**：新舊對照圖 66,135 次、樹 15,586 次，差別都是刻意的，列在 #61、#62 的說明。指令名稱照暫定的，Build 也有 `fw build`。編輯器的每種訊息與指令在 `editor/test/unit_commands.ts` 都有對應的指令或不需要的理由，沒填就失敗。還沒有指令的只剩管理 fw 版本與映像、升級專案（host）。
 
 **驗證**：C、D 切換前做新舊對照：每一種操作、每一個測試檔，兩邊的輸出要一字不差，才刪掉 TypeScript 那份。編輯變成非同步後，要擋住等待期間檔案又被改過的舊結果。yaml-cpp 沒有給每段文字與註解的結束位置，C 先做小試驗決定底層。
 
@@ -111,7 +113,14 @@
 
 **牽動**：`src/resolve.cpp`、`src/ros/box_node.cpp`、遺失訊息的警告文字、約十個測試、docs（`boxes-ros.md`、`recording.md`、`upgrade-fw.md`，中英兩份）。一張圖的每個框要用同一版的 fw，新舊名稱混用時收不到彼此的資料。錄製檔的 channel 名稱是 `/fw/tap/...`，不變，舊的錄製照樣能播。
 
-**要決定的**：
+**完成（2027-01-02，PR #59）**：照上表。`change_state`、`get_state`、`get_available_transitions` 留著（`ros2 lifecycle` 靠這些名稱），其餘與 `transition_event` 隱藏。勾了 publish 的 trace 與 key 改成看得見的名稱（`bt/trace`、`key/<key>`），錄製檔的名稱不變。守護測試是 `tests/check_ros_names.py`。
+
+**還沒做的**：
+
+- `/fw_sim/*` 改名，和 fw_sim 一起發版。
+- 跨框的 topic 是絕對名稱（`/_fw/<框>/<block>/<埠>`），不在機器人的 namespace 底下。同一個 ROS domain 裡有兩台機器人跑同一張圖時，兩邊的名稱會一樣。還沒試會怎樣；原本就是這樣，不是這次改的。要決定是放進 namespace、還是規定一台一個 `ROS_DOMAIN_ID` 並寫進文件。
+
+**當時要決定的**：
 
 - lifecycle 的 service：隱藏後 `ros2 lifecycle set / get <框>` 就不能用，因為它靠 `/<框>/get_state` 這個名稱找節點。**建議先保留 `change_state` 與 `get_state`**，等 §5 有 `fw` 指令可以暫停、恢復一個框再決定；其餘三個與 `transition_event` 隱藏。能不能以 remap 做到、`ros2 lifecycle` 是否仍可用，動工時先驗證。
 - 勾了 publish 的 trace 與 key 要不要改成看得見（改名會影響 viewer 與錄製檔的名稱；建議只改發布的 topic，錄製的 channel 不動）。
