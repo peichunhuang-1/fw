@@ -45,6 +45,7 @@ check(
         {
             "path": "lib/fw_sample/" + lib_name,
             "blocks": ["Arm", "Encoder", "Planner", "positive", "scale", "tally", "ticker"],
+            "validators": ["sample"],
         }
     ],
     "libraries: {}".format(m["libraries"]),
@@ -313,6 +314,28 @@ project = os.path.join(scratch, "project")
 os.makedirs(os.path.join(project, "algorithms"), exist_ok=True)
 pathlib.Path(project, "package.xml").write_text('<package format="3">\n  <name> fw_sample </name>\n</package>\n')
 env = dict(os.environ, AMENT_PREFIX_PATH=prefix + ":" + os.path.join(scratch, "ros"))
+
+
+# A file resource's validator: its package's library is loaded for it, with no block of the package in the graph
+for validator, known in (("sample", True), ("another", False)):
+    graph = pathlib.Path(project, "graphs", "validate.graph.yaml")
+    graph.parent.mkdir(exist_ok=True)
+    graph.write_text(f"""version: 1
+ros_distro: humble
+boxes:
+  main:
+    resources:
+      db: {{ plugin: "data://run.db", backup_on_open: true, keep: 3, after_crash: restore_last_clean,
+            validate: {validator} }}
+    blocks:
+      compare: {{ algorithm: fw/Compare }}
+""")
+    r = subprocess.run([fw, "check", str(graph)], capture_output=True, text=True, env=env)
+    check(
+        ("'db' (box 'main') is used by no block" in r.stdout + r.stderr)
+        and ((f"validate: {validator} is not registered" in r.stdout + r.stderr) != known),
+        f"validate: {validator}: {r.stdout}{r.stderr}",
+    )
 
 
 def fw_types(cwd, *args):

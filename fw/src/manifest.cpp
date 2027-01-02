@@ -462,7 +462,7 @@ std::string manifest_json(const ManifestInput& in, const Registry& registry) {
     for (const auto& lib : in.libraries) {
         auto names = lib.blocks;
         std::sort(names.begin(), names.end());
-        j.obj().key("path").val(lib.path).key("blocks").names(names).end();
+        j.obj().key("path").val(lib.path).key("blocks").names(names).key("validators").names(lib.validators).end();
     }
     j.end();
     j.key("types").arr();

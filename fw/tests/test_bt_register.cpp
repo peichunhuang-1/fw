@@ -395,7 +395,7 @@ TEST_CASE(bt_algorithm_not_in_graph) {
 TEST_CASE(manifest_lists_bt_kind_and_enums) {
     fw::ManifestInput in;
     in.package = "bttest";
-    in.libraries.push_back({"lib/bttest/libbttest.so", {"MoveTo", "Counter", "HasMode"}});
+    in.libraries.push_back({"lib/bttest/libbttest.so", {"MoveTo", "Counter", "HasMode"}, {}});
     const auto j = fw::manifest_json(in);
     CHECK(j.find("\"bt_kind\": \"stateful\"") != std::string::npos);
     CHECK(j.find("\"bt_kind\": \"condition\"") != std::string::npos);
