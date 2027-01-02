@@ -1504,7 +1504,7 @@ function App() {
                     {effectiveLevel === "refused"
                       ? "Cannot apply automatically — no files will be modified"
                       : hasErrors
-                        ? "Fix errors above to preview cross-file diff"
+                        ? "Fix the errors in Problems to preview the changes"
                         : "No pending edits (matches source)"}
                   </div>
                 ) : (
@@ -1554,7 +1554,7 @@ function App() {
               <div data-testid="preview-pane">
                 {previewFiles.length === 0 ? (
                   <div className="se-muted">
-                    {hasErrors ? "Fix errors above to preview generated files" : "No file preview available"}
+                    {hasErrors ? "Fix the errors in Problems to preview the files" : "No file preview available"}
                   </div>
                 ) : (
                   <>

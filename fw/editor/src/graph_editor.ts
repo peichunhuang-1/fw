@@ -322,7 +322,7 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     )) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
-  pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
+  pickBox = (title: string, boxes: string[]) => pickOrNew(title, boxes, "New box…");
   // files: those not on the graph yet, offered after its own URIs; fresh: the schemes of a new one, each a row
   pickUri = async (title: string, uris: string[], files: string[], fresh: string[]): Promise<string | undefined> =>
     (
@@ -2396,7 +2396,7 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       const boxes = boxNames(this.viewText());
       if (boxes.length === 0)
         return this.post({ type: "editResult", error: "The graph has no box to put the block in: make one first" });
-      const chosen = boxes.length === 1 ? boxes[0] : await this.pickBox(boxes);
+      const chosen = boxes.length === 1 ? boxes[0] : await this.pickBox(boxFor(`the block of ${resource}`), boxes);
       if (chosen === undefined || chosen === NEW_ONE) return;
       box = chosen;
     }
@@ -2838,11 +2838,11 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     if (box === null) {
       await this.edited(); // the one dropped before may have made the first box
       const boxes = boxNames(this.viewText());
-      const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxes);
+      const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxFor(item.name), boxes);
       if (chosen === undefined) return;
       box =
         chosen === NEW_ONE
-          ? ((await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "")
+          ? ((await this.ask(`The name of a new box to put ${item.name} in`, "sensing"))?.trim() ?? "")
           : chosen;
       if (!box) return;
       newBox = boxes.length === 0 || chosen === NEW_ONE;
@@ -3397,6 +3397,9 @@ function robotYamlName(dir: string): string | null {
     return null;
   }
 }
+
+// A block goes in a box, and nothing said which: it was dropped outside them, or made by New block…
+const boxFor = (what: string) => `The box to put ${what} in`;
 
 // What a new URI of a scheme is, and an example of the name after it; a plugin's prefix has the plugin's own files
 const NEW_URI: Record<string, string> = {

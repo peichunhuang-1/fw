@@ -1283,6 +1283,13 @@ suite("Type Editor & Pin New-Type Sub-View (2a.4)", () => {
       const name = '[data-path="/fields/0/name"]';
       await session.probe({ action: "input", selector: at("cell-fields-0-name"), value: "2x" });
       await there(`${name}.se-field-error`);
+      await click(at("tab-preview"));
+      await until(
+        "why nothing is previewed",
+        () => session.probe({ action: "text", selector: at("preview-pane") }),
+        (t) => t === "Fix the errors in Problems to preview the files",
+      );
+      await click(at("tab-problems"));
       await click(at("problem-item-0"));
       await until("the member's name", () => session.probe({ action: "focused", selector: name }));
       await session.probe({ action: "input", selector: at("cell-fields-0-name"), value: "x" });

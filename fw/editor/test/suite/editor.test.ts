@@ -891,9 +891,9 @@ suite("graph editor", () => {
 
     // Outside: nothing says which box, so it asks: one of the boxes there are, or a new one by its name
     const asked: string[] = [];
-    const offered: string[][] = [];
-    session.pickBox = async (boxes) => {
-      offered.push(boxes);
+    const offered: [string, string[]][] = [];
+    session.pickBox = async (title, boxes) => {
+      offered.push([title, boxes]);
       return NEW_ONE;
     };
     session.ask = async (prompt) => {
@@ -907,7 +907,8 @@ suite("graph editor", () => {
       (n) => n === 1,
     );
     await settled();
-    assert.deepEqual(offered, [["one", "two"]]);
+    assert.deepEqual(offered, [["The box to put fw/Not in", ["one", "two"]]]);
+    assert.deepEqual(asked, ["The name of a new box to put fw/Not in"]);
     assert.ok(!(await textOf(uri)).includes("not_3"), "cancelled: nothing added");
     session.ask = async () => "three";
     await session.probe({ action: "paletteDrop", item: '.palette-item[data-item="fw/Not"]', dx: 5, dy: 5 });
