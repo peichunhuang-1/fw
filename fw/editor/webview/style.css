@@ -632,6 +632,9 @@ body,
 .details-change {
   margin-left: var(--sp-1);
 }
+#config-open {
+  margin-left: 0; /* the first of its row */
+}
 
 /* ---- Diagnostics, Marks & Edge Focus ---- */
 .badge {
@@ -1097,6 +1100,27 @@ body,
   font-family: var(--font-ui);
 }
 
+.problem-why {
+  margin-top: var(--sp-1);
+  color: var(--ui-fg-muted);
+  cursor: default;
+}
+.problem-why > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.problem-why > summary:hover {
+  color: var(--ui-fg);
+}
+.problem-why > :not(summary) {
+  margin: var(--sp-1) 0 0;
+}
+.problem-why > pre {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}
+
 .hardware-field select {
   max-width: 100%;
 }
@@ -1217,7 +1241,8 @@ body,
 }
 
 /* One option to a row, the names in a column: as wide as the longest, max_inflight */
-.details-option .details-key {
+.details-option .details-key,
+.details-on-error .details-key {
   min-width: 84px;
 }
 
@@ -1252,13 +1277,52 @@ body,
   font: inherit;
   font-size: var(--text-xs);
   height: var(--ctl-h-sm);
-  width: 5em;
+  width: 5.5em;
   padding: 0 var(--sp-2);
 }
 
 .details-number.tool-error {
   color: var(--ui-error);
   border-color: var(--ui-error);
+}
+
+.details-text {
+  color: var(--vscode-input-foreground, var(--ui-fg));
+  background: var(--vscode-input-background, var(--ui-bg));
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--r-sm);
+  font: inherit;
+  font-size: var(--text-xs);
+  height: var(--ctl-h-sm);
+  width: 9em;
+  padding: 0 var(--sp-2);
+}
+
+textarea.details-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  margin-top: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  resize: vertical;
+}
+
+.details-text.tool-error {
+  color: var(--ui-error);
+  border-color: var(--ui-error);
+}
+
+/* The settings that are seldom set, a click away */
+.details-more > summary {
+  color: var(--ui-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.details-more > summary:hover {
+  color: var(--ui-fg);
 }
 
 .details-connection + .details-connection,
@@ -1341,6 +1405,12 @@ body,
   gap: var(--sp-1);
 }
 
+.details-live + .details-options {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--ui-border);
+}
+
 .details-health {
   margin-bottom: var(--sp-1);
   overflow-wrap: anywhere;
@@ -1390,6 +1460,14 @@ body,
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   margin-top: 2px;
+}
+.stat-note.tool-error {
+  color: var(--ui-error);
+}
+
+/* A field of a parameter file with what is said of it, apart from the next one */
+.details-param + .details-param {
+  margin-top: var(--sp-2);
 }
 
 .tap-switches {

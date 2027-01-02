@@ -236,9 +236,9 @@ test("on_error as the graph shows it, and which blocks can restart", () => {
     HEAD + "      imu: { algorithm: Imu, on_error: restart, restart_backoff: 2s }\n      r: { ros: scan_in }\n",
   ).graph!;
   const imu = g.blocks.find((b) => b.id === "imu")!;
-  assert.deepEqual([imu.onError, imu.restartBackoff, imu.canRestart], ["restart", "2s", true]);
+  assert.deepEqual([imu.written, imu.canRestart], [{ on_error: "restart", restart_backoff: "2s" }, true]);
   const r = g.blocks.find((b) => b.id === "r")!;
-  assert.deepEqual([r.onError, r.canRestart], [null, false]);
+  assert.deepEqual([r.written, r.canRestart], [{}, false]);
 });
 
 test("the taps a file writes, those inside a sub-graph instance too, and the boxes that record", () => {

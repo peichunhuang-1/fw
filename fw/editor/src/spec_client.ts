@@ -431,6 +431,13 @@ export class SpecClient {
     return this.answer(args, { cwd: root, env, signal, stdin: JSON.stringify(spec) }, parseScaffoldOutput);
   }
 
+  // Those of the files as they are now. What runs already may have read them before the change that the caller asks
+  // because of: it is waited out, and another run answers, shared by those who ask in the meantime.
+  async typesNow(...asked: Parameters<SpecClient["types"]>): Promise<Outcome<SpecTypesResult>> {
+    await this.typesInFlight.get(this.cacheKey(asked[0], asked[1]))?.catch(() => undefined);
+    return this.types(...asked);
+  }
+
   async types(
     root: string,
     env: NodeJS.ProcessEnv,

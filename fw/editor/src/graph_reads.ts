@@ -95,6 +95,7 @@ function tapItemOf(item: unknown): FileTap | null {
     record: on("record"),
     publish: on("publish"),
     period: scalarString(pairOf(item, "period")?.value),
+    checkpoint: scalarString(pairOf(item, "checkpoint")?.value),
   };
 }
 
@@ -143,7 +144,7 @@ export function simTimeOf(text: string): boolean {
 }
 
 // The side a port of the sub-graph is on; null when there is none of that name
-const SIDES = ["inputs", "resources", "serves", "outputs", "calls"];
+const SIDES = ["inputs", "resources", "serves", "outputs", "calls", "sim"];
 export function subgraphPortSide(text: string, name: string): string | null {
   const ports = pairOf(rootOf(text), "ports")?.value;
   return SIDES.find((s) => pairOf(pairOf(ports, s)?.value, name)) ?? null;

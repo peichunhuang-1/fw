@@ -84,7 +84,10 @@ fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 看執行中的模擬世界，不啟動任何東西
 fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--runtime-dir <dir>] [--group <g>] [config://<file>]
-fw data backups data://<file>
+fw params edit [--runtime-dir <dir>] config://<file>[#/<path>] <key>=<value>...
+                                                把值寫進檔案，不需要有圖在執行
+fw params edit --json                           給編輯器用：從 stdin 讀文字與修改
+fw data backups data://<file> [--json]
 fw data restore data://<file> --backup <n>
 fw rec list [--graph <g>] [--since <t>] [--all] [--runtime-dir <dir>] [--json]
 fw rec show <session> [--json]
@@ -93,7 +96,7 @@ fw rec mv <session> <new name>
 fw rec note <session> <text>
 fw rec recover <session>
 fw rec rm <session> [--yes]
-fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
+fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes | --json]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
@@ -163,6 +166,10 @@ fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index
 `fw docs`（或 `fw docs --path`）印出隨這個 fw 版本安裝的文件資料夾（`share/fw/docs`；英文版在 `en/`），環境變數 `FW_DOCS_DIR` 可以覆寫。`fw new` 產生的 Claude Code skill（`.claude/skills/fw/SKILL.md`）從這裡讀取文件，因此內容永遠與專案建置所用的框架版本一致。`fw docs generate` 以 Doxygen XML 融合 `FW_REGISTER_TYPE`、`FW_PARAMS`、`FW_HARDWARE`、`FW_ENUM` 與已建置的 manifest，將專案 `types/` 與 `params/` 產生為 ROS Message Wiki 風格的 Markdown、離線可搜尋 HTML 與 `docs_index.json`（預設輸出於 `.fw/docs`）；文件裡的 block、子圖與樹來自套件的 manifest（預設是安裝後的那一份，可用 `--manifest` 指定；`fw_add_blocks()` 用的是這次建置的）。`fw docs list` 與 `fw docs show <id-or-name> [--expand]` 依序搜尋本專案、`AMENT_PREFIX_PATH` 下各套件的 `share/<pkg>/docs/docs_index.json` 與官方內建型別文件（`share/fw/docs/api/`），並支援 `--json` 供 AI Agent 與工具查詢。
 
 `fw doctor [--json]` 一鍵檢查 `ROS_DISTRO`、RMW 與 `ROS_DOMAIN_ID`（[RMW](../concepts/boxes-ros.md#rmw)）、`AMENT_PREFIX_PATH` 順序、`doxygen` 是否可用、文件路徑與 `fw` 套件索引。`fw packages [--json]` 列出 `AMENT_PREFIX_PATH` 的 overlay 優先序、每個已發現的 `fw` 套件版本、ABI 相容狀態與被遮蔽（shadowed）的較低優先序套件。`fw pack` 以 Release 模式乾淨建置（同時編譯的工作數為 CPU 核心數，可用環境變數 `CMAKE_BUILD_PARALLEL_LEVEL` 覆寫，記憶體不足時調低）並封裝專案為可重現的 `.deb`（`ros-<distro>-<pkg-kebab>_<ver>_<arch>.deb`，預設安裝至 `/opt/ros/<distro>`），自動包含標頭、`<pkg>::types` 函式庫、外掛庫、子圖、行為樹、根圖與 launch 檔、唯讀預設 `config/` 及 Doxygen 文件；`graphs/` 下的檔案用到的其他已安裝 fw 套件（`pkg://`、block 型別、URI 前綴）不在 `package.xml` 的相依中時，於建置前停下並列出（[.deb 套件的相依](../concepts/versioning.md#deb-套件的相依)）；獨立執行已安裝套件時可透過 `FW_RUNTIME_DIR`、`--runtime-dir` 或 launch 參數 `runtime_dir:=` 指定可寫執行期目錄（預設 `${XDG_DATA_HOME:-$HOME/.local/share}/fw/<pkg>`），避免寫入唯讀安裝目錄。`fw completion bash|zsh` 輸出自動補全腳本（`/opt/fw/setup.bash` 於互動式 bash 會自動載入）。它補全指令、子指令與選項，其餘的位置補全檔名。所有指令皆支援 `--help` / `-h` 與 `fw help <command>`（結束碼 0）；參數寫錯時，第一行說明錯在哪裡，接著是該指令的用法（結束碼 2）。
+
+`fw params edit config://<file> <key>=<value>...` 把值寫進 `config/` 的檔案，不需要有圖在執行；圖正在執行時用 `fw params set`。鍵可以是路徑（`left/kp`），值是 YAML（`limits=[1, 2]`），`<key>=` 後面留空就把這個鍵從檔案拿掉。註解會保留，沒有的檔案或鍵會建立。它不知道讀這個檔案的結構，所以寫錯的名稱或超出 `RANGE` 的值由 `fw check` 找出。
+
+`fw data backups` 加 `--json`，以程式可讀的形式列出每份備份；`fw rec prune` 加 `--json`，列出會刪除的 session，不會真的刪除，所以不能和 `--yes` 一起用。
 
 `fw skill` 印出這個 fw 版本的 skill；`fw skill --update` 將它寫入專案的 `.claude/skills/fw/SKILL.md`，取代較舊的 fw 所寫入的版本，內容相同時不作變更。升級 fw 後執行一次即可。這個檔案由 fw 管理，`--update` 會覆寫手動的修改；專案自己要給 Claude Code 的說明請寫在 `CLAUDE.md`。
 

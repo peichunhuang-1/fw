@@ -4,6 +4,9 @@
 import { LOOP_ID } from "../shared/group_view";
 import type { GraphBlock, GraphView, WorldResource } from "../shared/protocol";
 
+// A block only in the world names no kind: its bindings are its outputs
+export const onlyInWorld = (b: GraphBlock): boolean => b.kind === "" && Object.keys(b.sim).length > 0;
+
 // Whether a port may be bound to the world's resource, and why not, from what fw check read
 export function bindProblem(graph: GraphView, node: string, port: string, res: string): string | null {
   const [name, p] =
@@ -15,7 +18,7 @@ export function bindProblem(graph: GraphView, node: string, port: string, res: s
   if (!b || !r) return null;
   // A block only in the world: its ports are its bindings, and a sensor's message is the port's type (fw check says
   // whether this fw has it); the world is not written through one
-  if (b.kind === "" && Object.keys(b.sim).length > 0)
+  if (onlyInWorld(b))
     return r.actuator
       ? `${res} is an actuator, which the world is written: a block only in the world has outputs only, a device's written input binds it`
       : null;

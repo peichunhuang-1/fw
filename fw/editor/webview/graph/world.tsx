@@ -11,6 +11,7 @@ import { modeNote } from "../sim_bind";
 import { OpenDetailsContext, OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
 import { host } from "./host";
 import type { WorldNode } from "./model";
+import { Name } from "./nodes";
 
 // The world a graph with sim: runs in: the robot's sensors and actuators. A block's output is bound to a sensor by a
 // line into it, a device's written input to an actuator by a line out of it.
@@ -132,6 +133,20 @@ function HardwareRows({ world }: { world: GraphWorld }) {
   );
 }
 
+// Its name in the graph (robots:), which the connections to its hardware use
+function RobotName({ world, without }: { world: GraphWorld; without: string }) {
+  const name = world.robotName;
+  if (name === null || !world.inRobots) return <span className="block-name">{name ?? without}</span>;
+  return (
+    <Name
+      id={name}
+      label={name}
+      className="block-name"
+      rename={(_, to) => host.postMessage({ type: "renameRobot", to })}
+    />
+  );
+}
+
 // Under the real target: the robot, with its hardware only (its sensors and actuators are the hardware itself)
 function RobotHardware({ world }: { world: GraphWorld }) {
   const update = useUpdateNodeInternals();
@@ -140,7 +155,7 @@ function RobotHardware({ world }: { world: GraphWorld }) {
     <div className="block world world-real" data-world={world.robot}>
       <div className="block-head">
         <div className="block-title">
-          <span className="block-name">{world.robotName ?? "robot"}</span>
+          <RobotName world={world} without="robot" />
         </div>
         <div className="block-type" title={world.robot}>
           {world.name ?? "?"}
@@ -226,7 +241,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
     <div className={`block world${live ? (live.ok ? " world-ok" : " world-bad") : ""}`} data-world={world.robot}>
       <div className="block-head">
         <div className="block-title">
-          <span className="block-name">{world.robotName ?? "world"}</span> <span className="sim-mark">sim</span>
+          <RobotName world={world} without="world" /> <span className="sim-mark">sim</span>
         </div>
         <div className="block-type" title={world.robot}>
           {world.name ?? (world.robot || "no robot")}

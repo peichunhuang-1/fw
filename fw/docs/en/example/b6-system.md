@@ -46,7 +46,7 @@ Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml` (in the Ex
 
    ![Dropping the robot node's imu: the prompt for the block's output name](../../img/b6-imu-output.png)
 
-   The stereo camera needs one block with four outputs (the two eyes' images and `camera_info`s), and the canvas creates a block with a single output from a resource, so write it as text:
+   The stereo camera needs one block with four outputs (the two eyes' images and `camera_info`s). Drag the robot node's `cam_left` to an empty spot in `slam`, answer `left` for the output's name, and name the block `cameras`. Then drag `cam_right`, `cam_left/camera_info` and `cam_right/camera_info` onto `cameras` itself and name these outputs `right`, `left_info` and `right_info` (or choose them in **Add an output…** under **Sim binding** in its details). The block is written:
 
    ```yaml
          cameras: { sim: { left: cam_left, right: cam_right, left_info: cam_left/camera_info,
@@ -56,7 +56,7 @@ Copy `graphs/diffbot.graph.yaml` to `systems/diffbot_slam.graph.yaml` (in the Ex
 4. **The cameras' calibration.** The sub-graph's `calib` is the calibration of the stereo pair and the IMU (`calib/StereoImuRig`). `orb_slam3_fw`'s `StereoRig` makes it from the two `camera_info`s and a parameter file (the extrinsics between the eyes and from the camera to the IMU, and the IMU's noise). From the palette's group `orb_slam3_fw`, drag `StereoRig` into `slam` and name it `rig`.
 5. Connect: `cameras.left` → `slam.left`, `cameras.right` → `slam.right`, `imu.imu` → `slam.imu`, `cameras.left_info` → `rig.left_info`, `cameras.right_info` → `rig.right_info`, `rig.calib` → `slam.calib`; and `config://stereo_rig.yaml` to `rig.params` (right-click the port → **Connect a URI...**; the file is written in B6.3).
 6. **Feedback.** Delete `odom.pose` → `controller.pose` and connect `slam.pose` → `controller.pose` instead. The odometry still publishes `/odom`; its `odom → base_link` no longer goes to `/tf` (delete `tf` and `odom.tf` → `tf.base`), so that two sources do not compete for the same frame.
-7. Click `slam`, and in its details, under **Startup taps (saved in graph file)**, tick **record** for `pose`, to compare it later with `odom.pose` and `truth.pose`. This writes the tap `slam.pose` and `tap_record: true` on the box `slam`, which recording needs; written as text, write both. Without `tap_record`, `fw check` says `tap: output 'slam.pose': recording needs tap_record: true, and box 'slam' does not set it`.
+7. Click `slam`, and in its details, under **Startup taps (saved in graph file)**, tick **record** for `pose`, to compare it later with `odom.pose` and `truth.pose`. This writes the tap `slam.pose` and `tap_record: true` on the box `slam`, which recording needs. Without `tap_record`, `fw check` says `tap: output 'slam.pose': recording needs tap_record: true, and box 'slam' does not set it`.
 
 The port types of `cameras` and `imu`: a block that exists only in the world takes the world's message types by default (`sensor_msgs/msg/Image`), but every input they feed here wants fw's native type `fw::Image`, whose `.msg` form is exactly `sensor_msgs/msg/Image`; so the ports take `fw::Image` and connect directly ([Simulation](../concepts/sim.md#binding-blocks-to-the-world)). On a real robot these would be the camera's and the IMU's drivers, bound the same way.
 

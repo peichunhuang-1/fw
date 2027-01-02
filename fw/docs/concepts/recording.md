@@ -128,7 +128,7 @@ fw viewer 是另一個 VS Code 擴充功能，用於回放錄製檔與檢視執�
 
 **回放。** 在檔案總管點選 `.mcap` 即以 viewer 開啟。檔案總管下方的「fw recordings」列出 `out/runs/` 中的 session，點選 session 會把它的所有檔案放進同一個回放。
 
-找得到 `fw` 時（視窗的 `PATH`，或專案的 setup script，即 `fw.setupScript`），清單與 `fw rec list` 相同：除了專案，也列出 `FW_RUNTIME_DIR` 與 `~/.local/share/fw/<套件>` 中的錄製，依位置分組，組名旁顯示完整路徑；只有一個位置時不分組。每個 session 顯示圖、框、長度、大小、狀態與註記的第一行。右鍵選單：**Rename…**（`fw rec mv`）、**Add Note…**（`fw rec note`）、**Recover**（只在異常結束時出現，`fw rec recover`）、**Delete**（`fw rec rm`；可多選，確認後直接刪除，不經垃圾桶）、**Reveal in File Manager** 與 **Copy Path**；不在 session 中的錄製檔也可以改名與刪除。仍在錄製的 session 不能改名或刪除。找不到 `fw` 時只列出各工作區資料夾的 `out/`，可以開啟，但不能整理。
+找得到 `fw` 時（視窗的 `PATH`，或專案的 setup script，即 `fw.setupScript`），清單與 `fw rec list` 相同：除了專案，也列出 `FW_RUNTIME_DIR` 與 `~/.local/share/fw/<套件>` 中的錄製，依位置分組，組名旁顯示完整路徑；只有一個位置時不分組。每個 session 顯示圖、框、長度、大小、狀態與註記的第一行。右鍵選單：**Rename…**（`fw rec mv`）、**Add Note…**（`fw rec note`）、**Recover**（只在異常結束時出現，`fw rec recover`）、**Delete**（`fw rec rm`；可多選，確認後直接刪除，不經垃圾桶）、**Reveal in File Manager** 與 **Copy Path**；不在 session 中的錄製檔也可以改名與刪除。**Remove Old Recordings…**（清單標題的選單，以及各位置的右鍵選單）就是 `fw rec prune`：詢問保留幾個或保留多久，列出會刪除的，確認後才刪除。仍在錄製的 session 不能改名或刪除。找不到 `fw` 時只列出各工作區資料夾的 `out/`，可以開啟，但不能整理。
 
 | 操作 | 方式 |
 |---|---|

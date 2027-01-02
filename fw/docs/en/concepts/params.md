@@ -155,6 +155,18 @@ config/slam.yaml group '(default)'
 
 `fw params diff`, `commit` and `discard` name the overrides file itself (`config://slam.yaml`) and do not take the `<instance>:` form. When the instance has no overrides file, `fw params set` says to connect one first.
 
+## The form in the editor
+
+In fw editor, select the `config://` node of a file. Its details are a form made from the structure that reads the file: each field with its `UNIT`, `RANGE` and `DESC`, in the structure's order and under the names of its groups.
+
+- **Nothing that reads the file runs:** a value is written into the file at once, as [`fw params edit`](../reference/commands.md) does. Comments stay. A value equal to the `DEFAULT` is not written, and **Default** takes one that is there out of the file.
+- **A box that reads it runs:** the value goes to the running box, as `fw params set` does, and the field says what the file still has. Commit or discard it in the toolbar's **unsaved params** list.
+- A value outside `RANGE` or of another type is refused where it is typed.
+- A key of the file that is no field of the structure, a misspelt one for example, is listed with **Take it out**.
+- A file that is not there yet is made by the first value set, or by **Create with the defaults…**, which writes every field.
+
+A file that several structures read has a part for each.
+
 ## Groups and persistence
 
 `GROUP` puts fields into groups. A group is the smallest unit written back to the file: its fields are written back or discarded together. For example, the rotation and translation of an extrinsic calibration belong in one group, so that only half of it is never saved:

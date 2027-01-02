@@ -358,8 +358,140 @@ suite("the real fw launch", () => {
       () => fs.readFileSync(file, "utf8"),
       (t) => t === "dz: 2.5  # kept\n",
     );
+
+    // The same from the form of the file's node: what runs takes it, and the file keeps what it has
+    const field = '[data-config="/dz"]';
+    const note = () => session.probe({ action: "text", selector: '[data-config-tried="/dz"]' });
+    await session.probe({ action: "click", selector: '.react-flow__node[data-id="config://e2e_offset.yaml"]' });
+    await openDetails(session);
+    await until(
+      "what was committed",
+      () => session.probe({ action: "value", selector: field }),
+      (v) => v === "2.5",
+    );
+    await session.probe({ action: "type", selector: field, text: "3.5", end: "Enter" });
+    await until("in this run", note, (t) => String(t).startsWith("In this run only: the file has 2.5."));
+    await until(
+      "what runs has",
+      () => session.probe({ action: "value", selector: field }),
+      (v) => v === "3.5",
+    );
+    assert.equal(fs.readFileSync(file, "utf8"), "dz: 2.5  # kept\n", "applied, not written");
     await clickWhenThere(session, "#stop");
     await until("no process left", containers, (c) => c.length === 0);
+    // With nothing that runs it is the file that changes
+    await until("what was tried is told", note, (t) => String(t).startsWith("3.5 was tried in a run"));
+    await until(
+      "what the file has",
+      () => session.probe({ action: "value", selector: field }),
+      (v) => v === "2.5",
+    );
+    await session.probe({ action: "type", selector: field, text: "4", end: "Enter" });
+    await until(
+      "written by the form",
+      () => fs.readFileSync(file, "utf8"),
+      (t) => t === "dz: 4  # kept\n",
+    );
+  });
+
+  test("a backup of a resource's file put back from its details", async () => {
+    const data = path.join(root, "data");
+    const file = path.join(data, "site.txt");
+    const kept = `${file}.backups`;
+    fs.rmSync(data, { recursive: true, force: true });
+    fs.mkdirSync(kept, { recursive: true });
+    fs.writeFileSync(file, "now");
+    try {
+      const { session } = await open(
+        `version: 1\nros_distro: humble\nboxes:\n  main:\n    resources:\n      site: { plugin: "data://site.txt", create_if_missing: true }\n    blocks: {}\n`,
+      );
+      const told: string[] = [];
+      const offered: string[] = [];
+      const asked: string[] = [];
+      let sure = false;
+      session.tell = (m) => void told.push(m);
+      session.pick = async (_title, rows) => {
+        offered.splice(0, offered.length, ...rows.map((r) => `${r.label}: ${r.description}`));
+        return rows[1]!.value;
+      };
+      session.confirmFiles = async (q) => (asked.push(`${q.message} ${q.detail}`), sure);
+      await until(
+        "the resource",
+        () => count(session, '.react-flow__node[data-id="site"]'),
+        (n) => n === 1,
+      );
+      await session.probe({ action: "click", selector: '.react-flow__node[data-id="site"]' });
+      await openDetails(session);
+      await clickWhenThere(session, "#resource-restore");
+      await until(
+        "none yet",
+        () => told.join(),
+        (t) => /^data:\/\/site.txt has no backups yet/.test(t),
+      );
+
+      fs.writeFileSync(path.join(kept, "20261230-081500-clean.txt"), "good");
+      fs.writeFileSync(path.join(kept, "20261231-093000-after_crash.txt"), "cut off");
+      told.length = 0;
+      await clickWhenThere(session, "#resource-restore");
+      await until(
+        "the question",
+        () => asked.length,
+        (n) => n === 1,
+      );
+      assert.deepEqual(offered, [
+        "2026-12-31 09:30:00: after a crash: it was not closed properly",
+        "2026-12-30 08:15:00: closed properly",
+      ]);
+      assert.match(
+        asked[0]!,
+        /^Put the backup of 2026-12-30 08:15:00 in place of data:\/\/site.txt\? The file as it is now/,
+      );
+      assert.equal(fs.readFileSync(file, "utf8"), "now", "no means nothing is changed");
+      sure = true;
+      await clickWhenThere(session, "#resource-restore");
+      await until(
+        "put back",
+        () => told.join(),
+        (t) => /restored 20261230-081500-clean\.txt$/.test(t),
+      );
+      assert.equal(fs.readFileSync(file, "utf8"), "good");
+      const now = fs.readdirSync(kept).find((n) => !/^2026123[01]-/.test(n) && n.endsWith(".txt"))!;
+      assert.equal(fs.readFileSync(path.join(kept, now), "utf8"), "now", "what it was is a backup itself");
+    } finally {
+      fs.rmSync(data, { recursive: true, force: true });
+    }
+  });
+
+  test("fw doctor, the project's Claude Code skill, and the documentation, by their commands", async () => {
+    await open();
+    const said = await vscode.commands.executeCommand<string>("fw.doctor", root);
+    assert.match(said, /^fw doctor: \S/);
+    assert.doesNotMatch(said, /gave no result|not on the PATH/);
+    const skill = path.join(root, ".claude", "skills", "fw", "SKILL.md");
+    const before = fs.existsSync(skill) ? fs.readFileSync(skill) : null;
+    fs.rmSync(skill, { force: true });
+    try {
+      assert.match(
+        await vscode.commands.executeCommand<string>("fw.updateSkill", root),
+        /^fw skill: wrote .*SKILL\.md/,
+      );
+      assert.match(fs.readFileSync(skill, "utf8"), /^---\nname: fw/);
+      assert.match(await vscode.commands.executeCommand<string>("fw.updateSkill", root), /is up to date/);
+    } finally {
+      if (before) fs.writeFileSync(skill, before);
+      else fs.rmSync(skill, { force: true });
+    }
+
+    const shown = (name: RegExp) =>
+      until("its preview", () => vscode.window.tabGroups.all.some((g) => g.tabs.some((t) => name.test(t.label))));
+    const page = await vscode.commands.executeCommand<string>("fw.openDocs", root);
+    assert.match(page, /\/en\/README\.md$/);
+    assert.ok(fs.existsSync(page), page);
+    await shown(/README/);
+    const own = await vscode.commands.executeCommand<string>("fw.generateDocs", root);
+    assert.equal(own, path.join(root, ".fw", "docs", "index.md"));
+    assert.ok(fs.existsSync(own));
+    await shown(/index/);
   });
 
   test("a graph with an error ends by itself and says so", async () => {
@@ -754,6 +886,51 @@ suite("the simulated world on the canvas", () => {
       () => count(session, ".react-flow__edge.edge-sim"),
       (n) => n === 2,
     );
+
+    // Another output of it: a sensor dropped on it, or chosen in its details; one taken out there
+    const made = /(base_link(?:_\d+)?): \{ sim:/.exec(doc())![1]!;
+    session.ask = async (prompt, _hint, check) => {
+      asked = prompt;
+      assert.match(String(await check?.("pose")), /has an output 'pose' already/);
+      return "acc";
+    };
+    await clickWhenThere(session, ".react-flow__controls-fitview"); // out from under the palette
+    await until(
+      "the block and the sensor on the canvas",
+      async () =>
+        (await session.probe({ action: "onCanvas", selector: `.react-flow__node[data-id="${made}"]` })) &&
+        session.probe({ action: "onCanvas", selector: '[data-resource="imu"] .react-flow__handle' }),
+      (all) => all === true,
+    );
+    await session.probe({
+      action: "drag",
+      from: '[data-resource="imu"] .react-flow__handle',
+      to: `.react-flow__node[data-id="${made}"]`,
+    });
+    await until("the output added by the drop", doc, (t) =>
+      t.includes(`${made}: { sim: { pose: truth/base_link, acc: imu }, targets: [sim] }`),
+    );
+    assert.ok(asked.includes("imu"), asked);
+    await session.probe({ action: "click", selector: `.react-flow__node[data-id="${made}"]` });
+    await openDetails(session);
+    await until(
+      "its two outputs in the details",
+      () => session.probe({ action: "attrs", selector: "#details-sim [data-sim-port]", name: "data-sim-port" }),
+      (now) => JSON.stringify(now) === '["pose","acc"]',
+    );
+    await session.probe({ action: "select", selector: '[data-sim-port="acc"]', value: "" });
+    await until("the output taken out", doc, (t) =>
+      t.includes(`${made}: { sim: { pose: truth/base_link }, targets: [sim] }`),
+    );
+    await session.probe({ action: "select", selector: "#sim-add-output", value: "imu" });
+    await until("the output added in the details", doc, (t) => t.includes("acc: imu"));
+    await until(
+      "both shown",
+      () => count(session, "#details-sim [data-sim-port]"),
+      (n) => n === 2,
+    );
+    await session.probe({ action: "select", selector: '[data-sim-port="acc"]', value: "" });
+    await until("taken out again", doc, (t) => !t.includes("acc: imu"));
 
     // An error in the file (a block that names no kind): fw check does not read it, and the robot node stays
     const edit = new vscode.WorkspaceEdit();

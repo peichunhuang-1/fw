@@ -40,7 +40,9 @@ import { GlassControls } from "../glass_lens";
 import { OrthoEdgeView } from "../ortho_edge";
 import type { Point, Rect as RouteRect, Wire } from "../ortho_route";
 import { keptRoute, routeAll } from "../ortho_route";
-import { hardwareFix } from "../sim_bind";
+import { hardwareFix, onlyInWorld } from "../sim_bind";
+import { BoxDetails } from "./box_details";
+import { ConfigDetails } from "./config_details";
 import {
   edgeKey,
   GraphContext,
@@ -62,6 +64,7 @@ import {
   RobotDetails,
   SimBinding,
   SubgraphProbes,
+  SubgraphSettings,
 } from "./details";
 import { host } from "./host";
 import type { Held } from "./layout";
@@ -595,28 +598,34 @@ export function Canvas({
     selectedGroups.size === 1 && selectedBoxes.size === 0 && !nodes.some((n) => n.selected)
       ? (graph.groups.find((g) => GROUP_ID + g.id === [...selectedGroups][0]) ?? null)
       : null;
+  const onlyBox =
+    selectedBoxes.size === 1 && selectedGroups.size === 0 && !nodes.some((n) => n.selected)
+      ? (graph.boxes.find((b) => BOX_ID + b === [...selectedBoxes][0] && graph.boxSettings?.[b]) ?? null)
+      : null;
   const selectedBlocks = useMemo(() => nodes.filter((n) => n.selected && n.type === "block").map((n) => n.id), [nodes]);
   // The details wait out a double-click: the first click of one selects, and opening a file is not asking for details.
   // A block opens its tree or its source on one; a resource opens nothing, and waits for nothing.
   const detailsFor = useClickWait(only?.id ?? null, (id) => {
     const b = graph.blocks.find((x) => x.id === id);
-    return b !== undefined && (b.kind === "tree" || b.kind === "loop" || !!b.source);
+    return (b !== undefined && (b.kind === "tree" || b.kind === "loop" || !!b.source)) || id.startsWith("config://");
   });
   const onlyBlock =
     only !== null && only.id === detailsFor && only.type === "block" ? (only as BlockNode).data.block : null;
   const onlyResource =
     only !== null && only.id === detailsFor && only.type === "resource" ? (only as ResourceNode).data.resource : null;
+  const onlyConfig =
+    only !== null && only.id === detailsFor ? (graph.uris.find((u) => u.id === only.id && u.config) ?? null) : null;
   const onlyRobot =
     only !== null && only.id === detailsFor && only.type === "world" && !graph.world.none ? graph.world : null;
   const onlyLoop =
     only !== null && only.id === detailsFor && only.type === "loop"
       ? (graph.groups.find((g) => g.id === loopGroup(only.id)) ?? null)
       : null;
-  // With nothing selected: the graph's own settings (not in a group's tab, which shows a part of it), or a sub-graph's
-  // probes
+  // With nothing selected: the graph's own settings (not in a group's tab, which shows a part of it), or a sub-graph
+  // file's, with its probes
   const nothing = !nodes.some((n) => n.selected) && selectedBoxes.size === 0 && selectedGroups.size === 0;
   const settingsShown = nothing && focus === null && graph.simTime !== undefined;
-  const probesShown = nothing && Boolean(graph.subgraph) && Object.keys(graph.probes ?? {}).length > 0;
+  const subgraphShown = nothing && Boolean(graph.subgraph);
 
   // A clicked line, and what the mouse is on or else what is selected; see focusOf. A node with no edges brings
   // nothing forward and dims nothing.
@@ -734,7 +743,8 @@ export function Canvas({
                     }}
                     onConnectEnd={(event, state) => {
                       setConnecting(false);
-                      // A sensor of the world dropped where there is nothing: a block only in the world, bound to it
+                      // A sensor of the world dropped where there is no port: a block only in the world, bound to it; on
+                      // such a block, another output of it
                       if (
                         !state.toNode &&
                         state.fromNode?.id === WORLD_ID &&
@@ -742,10 +752,16 @@ export function Canvas({
                         state.fromHandle.id &&
                         "clientX" in event
                       ) {
+                        const resource = state.fromHandle.id;
+                        const under =
+                          event.target instanceof Element ? event.target.closest(".react-flow__node") : null;
+                        const onto = graphRef.current.blocks.find((b) => b.id === under?.getAttribute("data-id"));
+                        if (onto && onlyInWorld(onto))
+                          return host.postMessage({ type: "newSimOutput", block: onto.id, resource });
                         const at = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY });
                         return host.postMessage({
                           type: "newSimBlock",
-                          resource: state.fromHandle.id,
+                          resource,
                           at: { ...at, box: boxAt(graphRef.current, nodesRef.current, at) },
                         });
                       }
@@ -948,18 +964,22 @@ export function Canvas({
                       </div>
                       {(onlyBlock ||
                         onlyResource ||
+                        onlyConfig ||
                         onlyRobot ||
                         onlyGroup ||
                         onlyLoop ||
+                        onlyBox ||
                         settingsShown ||
-                        probesShown) && (
+                        subgraphShown) && (
                         <DetailsFold
                           name={
                             onlyBlock?.label ??
                             onlyResource?.id ??
+                            onlyConfig?.config?.file ??
                             onlyRobot?.robotName ??
                             (onlyGroup ?? onlyLoop)?.id ??
-                            (settingsShown ? "Graph" : "Probes")
+                            onlyBox ??
+                            (settingsShown ? "Graph" : "Sub-graph")
                           }
                           folded={detailsFolded}
                           fold={setDetailsFolded}
@@ -968,10 +988,19 @@ export function Canvas({
                           {onlyBlock && <HardwareMap block={onlyBlock} />}
                           {onlyBlock && target === "sim" && <SimBinding block={onlyBlock} />}
                           {onlyResource && <ResourceDetails resource={onlyResource} />}
+                          {onlyConfig && <ConfigDetails key={onlyConfig.id} uri={onlyConfig} pending={params.groups} />}
                           {onlyRobot && <RobotDetails world={onlyRobot} />}
                           {(onlyGroup ?? onlyLoop) && <GroupDetails group={(onlyGroup ?? onlyLoop)!} />}
                           {settingsShown && <GraphSettings />}
-                          {probesShown && <SubgraphProbes />}
+                          {onlyBox !== null && (
+                            <BoxDetails
+                              key={onlyBox}
+                              box={onlyBox}
+                              threads={budget?.boxes.find((b) => b.name === onlyBox)?.threads ?? null}
+                            />
+                          )}
+                          {subgraphShown && <SubgraphSettings />}
+                          {subgraphShown && <SubgraphProbes />}
                         </DetailsFold>
                       )}
                     </Panel>

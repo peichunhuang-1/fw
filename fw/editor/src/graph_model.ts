@@ -3,6 +3,7 @@
 import { parseDocument } from "yaml";
 import { inputSource, prefixesFor } from "../shared/input_source";
 import type {
+  BoxSettings,
   GraphBlock,
   GraphEdge,
   GraphGroup,
@@ -16,10 +17,12 @@ import type {
   RosName,
   Target,
 } from "../shared/protocol";
-import { HARDWARE_HANDLE, LOOP_ID, WORLD_ID } from "../shared/protocol";
+import { HARDWARE_HANDLE, LOOP_ID, PORT_SCHEME, WORLD_ID } from "../shared/protocol";
 import type { QueueOverride } from "../shared/queues";
-import { inputQueue, POLICIES } from "../shared/queues";
+import { inputQueue, POLICIES, WRITTEN_BY_FW } from "../shared/queues";
 import { stampsOf, TOPIC_QOS } from "../shared/ros_topics";
+import type { InputKey } from "../shared/settings";
+import { durationText } from "../shared/settings";
 import type { SubgraphInfo, SubgraphPortInfo } from "../shared/subgraph_info";
 import type { TreeInfo } from "../shared/tree_info";
 import type { HardwareInfo, RobotInfo, SimInfo } from "./check";
@@ -42,8 +45,24 @@ function isMap(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-// Both ways of writing an edge, as graph_file.cpp reads them
-function edgeEnds(e: unknown): { from: string; to: string[] } | null {
+// The single values of these keys, as the file writes them
+function valuesOf(m: unknown, keys: readonly string[]): Record<string, string> {
+  return Object.fromEntries(
+    keys.flatMap((k) => {
+      const v = isMap(m) ? m[k] : undefined;
+      return v === undefined || v === null || typeof v === "object" ? [] : [[k, String(v)]];
+    }),
+  );
+}
+
+// Both ways of writing an edge, as graph_file.cpp reads them, and what the second one says besides its ends
+interface EdgeText {
+  from: string;
+  to: string[];
+  link?: unknown;
+  queue?: unknown;
+}
+function edgeEnds(e: unknown): EdgeText | null {
   if (typeof e === "string") {
     const arrow = e.indexOf("->");
     if (arrow < 0) return null;
@@ -53,7 +72,7 @@ function edgeEnds(e: unknown): { from: string; to: string[] } | null {
   }
   if (!isMap(e) || typeof e.from !== "string") return null;
   const to = Array.isArray(e.to) ? e.to : [e.to];
-  return { from: e.from, to: to.filter((t): t is string => typeof t === "string") };
+  return { from: e.from, to: to.filter((t): t is string => typeof t === "string"), link: e.link, queue: e.queue };
 }
 
 function endpoint(text: string): { node: string; port: string | null } | null {
@@ -107,23 +126,53 @@ export function treePortsOf(info: TreeInfo | undefined): { inputs: GraphPort[]; 
   };
 }
 
-// An actuator's watchdogs: the registered WATCHDOGs, as the graph's watchdog: overrides or adds them
-function watchdogsOf(m: ManifestBlock | undefined, graph: unknown): { port: string; time: string }[] {
-  const out = new Map<string, string>();
-  for (const p of m?.inputs ?? [])
-    if (typeof p.watchdog_ns === "number")
-      out.set(p.name, p.watchdog_ns % 1_000_000 === 0 ? `${p.watchdog_ns / 1_000_000}ms` : `${p.watchdog_ns}ns`);
-  for (const [port, t] of Object.entries(isMap(graph) ? graph : {})) out.set(port, String(t));
-  return [...out].map(([port, time]) => ({ port, time }));
+const BLOCK_KEYS = [
+  ...["threads", "period", "actuate", "op"],
+  ...["on_error", "restart_backoff", "max_restarts", "restart_window"],
+];
+const INPUT_KEYS: InputKey[] = ["max_wait", "input_timeout", "watchdog", "init"];
+const BOX_KEYS = [
+  ...["workers", "stop_timeout", "eos_timeout", "connect_timeout", "stats_window", "detection_min_samples"],
+  ...["tap_record", "tap_queue", "on_crash", "restart_backoff", "max_restarts", "restart_window"],
+];
+
+// What the block's code says where the graph can say something else (shared/settings.ts)
+function declaredOf(m: ManifestBlock | undefined): GraphBlock["declared"] {
+  if (!m) return undefined;
+  const threads = m.options?.threads;
+  // A device that reads has its reading first, which its PERIOD times; an algorithm's is its own
+  const reads = m.kind === "device" && m.handlers?.[0]?.kind === "period" ? m.handlers[0] : undefined;
+  return {
+    ...(threads !== undefined ? { threads: String(threads) } : {}),
+    ...(reads ? { period: reads.period ? durationText(reads.period.period_ns) : null } : {}),
+  };
 }
 
-// A block's queue: as the file writes it, a depth or { depth, policy } per input
+function boxSettingsOf(spec: unknown): BoxSettings {
+  const p = isMap(spec) && isMap(spec.priority) ? spec.priority : {};
+  const int = (v: unknown) => (typeof v === "number" && Number.isInteger(v) ? v : null);
+  return {
+    written: valuesOf(spec, BOX_KEYS),
+    priority: {
+      nice: int(p.nice),
+      realtime: int(p.realtime),
+      cpus: Array.isArray(p.cpus) ? p.cpus.map(String) : [],
+      lockMemory: p.lock_memory === true,
+    },
+  };
+}
+
+// A queue: as the file writes it, a depth or { depth, policy }: an input's, or that of a connection into a URI
+function queueOf(q: unknown): QueueOverride | undefined {
+  const depth = isMap(q) ? q.depth : q;
+  const policy = isMap(q) ? POLICIES.find((p) => p.value === q.policy)?.value : undefined;
+  return typeof depth === "number" ? { depth, ...(policy ? { policy } : {}) } : undefined;
+}
 function queuesOf(b: unknown): Map<string, QueueOverride> {
   const out = new Map<string, QueueOverride>();
   for (const [port, q] of Object.entries(isMap(b) && isMap(b.queue) ? b.queue : {})) {
-    const depth = isMap(q) ? q.depth : q;
-    const policy = isMap(q) ? POLICIES.find((p) => p.value === q.policy)?.value : undefined;
-    if (typeof depth === "number") out.set(port, { depth, ...(policy ? { policy } : {}) });
+    const queue = queueOf(q);
+    if (queue) out.set(port, queue);
   }
   return out;
 }
@@ -231,6 +280,8 @@ export function parseGraph(
 
   const blocks = new Map<string, GraphBlock>();
   const queues = new Map<string, Map<string, QueueOverride>>(); // by block: its queue:
+  const specs = new Map<string, Record<string, unknown>>(); // by block: what the file says of it
+  const boxSettings: Record<string, BoxSettings> = {};
   const resources = new Map<string, GraphResource>();
   const readResources = (box: string | null, list: unknown) => {
     for (const [name, r] of Object.entries(isMap(list) ? list : {})) {
@@ -244,11 +295,13 @@ export function parseGraph(
             ),
           )
         : {};
-      resources.set(name, { id: name, box, type, version: !file, options, x: 0, y: 0 });
+      const plugin = file ? { plugin: String(r.plugin) } : {};
+      resources.set(name, { id: name, box, type, version: !file, options, ...plugin, x: 0, y: 0 });
     }
   };
   const boxNames = Object.keys(isMap(boxes) ? boxes : {});
   for (const [box, spec] of Object.entries(isMap(boxes) ? boxes : {})) {
+    boxSettings[box] = boxSettingsOf(spec);
     if (!isMap(spec)) continue;
     readResources(box, spec.resources);
     if (!isMap(spec.blocks)) continue;
@@ -259,7 +312,6 @@ export function parseGraph(
       const tree = kind === "tree" ? trees.find((t) => t.path === type) : undefined;
       const sub = kind === "subgraph" ? subgraphs.find((s) => s.ref === type) : undefined;
       const inManifest = kind === "tree" || kind === "subgraph" ? undefined : manifest?.blocks.get(type);
-      const set = isMap(b) && typeof b.threads === "number" ? b.threads : null;
       const bindings = simOf(b);
       // A block only in the world names no kind: its ports are its bindings, with the world's types
       const simOnly =
@@ -287,6 +339,7 @@ export function parseGraph(
             }
           : null;
       queues.set(name, queuesOf(b));
+      specs.set(name, isMap(b) ? b : {});
       blocks.set(name, {
         id: name,
         label: name,
@@ -326,19 +379,13 @@ export function parseGraph(
           resources: h.resources,
           emergency: h.emergency === true,
         })),
-        threads: set ?? inManifest?.options?.threads ?? null,
+        written: valuesOf(b, BLOCK_KEYS),
+        declared: declaredOf(inManifest),
         reentrant: inManifest?.options?.reentrant === true,
-        onError: isMap(b) && b.on_error != null ? String(b.on_error) : null,
-        restartBackoff: isMap(b) && b.restart_backoff != null ? String(b.restart_backoff) : null,
         canRestart:
           (kind === "algorithm" || kind === "driver" || kind === "device" || kind === "tree") &&
           inManifest?.options?.restart_process !== true,
         actuator: kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop"),
-        watchdogs:
-          kind === "algorithm" && (inManifest?.handlers ?? []).some((h) => h.kind === "safe_stop")
-            ? watchdogsOf(inManifest, isMap(b) ? b.watchdog : undefined)
-            : [],
-        actuate: isMap(b) && typeof b.actuate === "boolean" ? b.actuate : null,
         sim: bindings,
         hardware:
           isMap(b) && isMap(b.hardware)
@@ -391,6 +438,7 @@ export function parseGraph(
     !subgraphPorts && world !== null && world.robotName !== null && robotHardwareUri(text) === world.robotName;
   const uris = new Map<string, GraphUri>();
   const edges: GraphEdge[] = [];
+  const edgeQueues = new Map<string, QueueOverride>(); // by edge: its queue:
   const seen = new Set<string>();
   // An edge to a block that is not in the file has nothing to attach to; fw check reports it
   const knownSource = (e: { node: string; port: string | null }) =>
@@ -401,7 +449,11 @@ export function parseGraph(
     e.node.includes("://") || (e.port !== null && blocks.has(e.node));
   // A sub-graph file's own ports, drawn as its boundary: each a port:// node, joined to the inner ports it
   // names by edges that are not in edges: (the session keeps them out of edits: they are the file's ports:)
-  const portEdges = subgraphPorts ? portRail((root as Record<string, unknown>).ports) : [];
+  const isInput = (end: string) => {
+    const e = endpoint(end);
+    return !!e && (blocks.get(e.node)?.inputs.some((p) => p.name === e.port) ?? false);
+  };
+  const portEdges = subgraphPorts ? portRail((root as Record<string, unknown>).ports, isInput) : [];
   for (const e of [...(Array.isArray(edgeList) ? edgeList : []), ...portEdges]) {
     const ends = edgeEnds(e);
     if (!ends) continue;
@@ -453,7 +505,10 @@ export function parseGraph(
         target: to.node,
         targetPort: to.port,
         crossesBoxes: a !== null && b !== null && a !== b,
+        ...(ends.link === "ros" || ends.link === "shm" ? { link: ends.link } : {}),
       });
+      const queue = queueOf(ends.queue);
+      if (queue) edgeQueues.set(id, queue);
     }
   }
 
@@ -475,8 +530,19 @@ export function parseGraph(
   for (const b of blocks.values()) {
     const m = registered(b);
     for (const p of b.inputs) {
-      const declared = p.role === "input" ? m?.inputs.find((x) => x.name === p.name) : undefined;
+      if (p.role !== "input") continue;
+      const said = INPUT_KEYS.flatMap((k) => {
+        const v = valuesOf(specs.get(b.id)?.[k], [p.name])[p.name];
+        return v === undefined ? [] : [[k, v]];
+      });
+      if (said.length > 0) p.written = Object.fromEntries(said);
+      const declared = m?.inputs.find((x) => x.name === p.name);
       if (!m || !declared) continue;
+      const wait = declared.max_wait_ns ?? m.options?.max_wait_ns ?? null;
+      p.declared = {
+        watchdog: typeof declared.watchdog_ns === "number" ? durationText(declared.watchdog_ns) : null,
+        maxWait: typeof wait === "number" ? durationText(wait) : wait,
+      };
       const into = edges.find((e) => e.target === b.id && e.targetPort === p.name);
       const hardware = declared.params ? manifest?.params.get(declared.params)?.hardware : undefined;
       const source = inputSource(p.type, declared.params ? (hardware ? "hardware" : "params") : null);
@@ -496,6 +562,18 @@ export function parseGraph(
         });
       }
     }
+  }
+
+  // What waits to be written into a URI: out://'s own queue, or that of the plugin's write port
+  const writers = [...(manifest?.blocks.values() ?? [])].filter((b) => b.kind === "fs_plugin");
+  for (const e of edges) {
+    if (!e.to.includes("://") || e.targetPort !== null) continue;
+    const prefix = e.to.slice(0, e.to.indexOf("://"));
+    const type = blocks.get(e.source)?.outputs.find((o) => o.name === e.sourcePort)?.type ?? null;
+    const port = writers.find((b) => b.prefix === prefix)?.inputs.find((i) => i.type === type);
+    const graph = edgeQueues.get(e.id);
+    if (graph || port || prefix === "out")
+      e.queue = inputQueue("trigger", { graph, block: port?.queue, fw: WRITTEN_BY_FW[prefix] });
   }
 
   // Groups: what fw check would refuse is shown as far as it makes sense; it says what is wrong
@@ -530,7 +608,7 @@ export function parseGraph(
     fixed: player ? `${player.id} plays a recording: the graph's clock is the recording's` : null,
   };
 
-  const mode = asText((root as Record<string, unknown>).mode) ?? "service";
+  const top = valuesOf(root, ["mode", "cores", "ros_distro", "description"]);
   const graph: GraphView = {
     boxes: boxNames,
     blocks: [...blocks.values()],
@@ -539,7 +617,15 @@ export function parseGraph(
     edges,
     groups,
     world,
-    ...(subgraphPorts ? { subgraph: true } : { simTime, mode }),
+    ...(subgraphPorts
+      ? { subgraph: true, description: top.description ?? null }
+      : {
+          simTime,
+          mode: top.mode ?? "service",
+          cores: top.cores ?? null,
+          rosDistro: top.ros_distro ?? null,
+          boxSettings,
+        }),
   };
   placeNodes(graph, layout);
   placeWorld(graph, layout);
@@ -829,12 +915,19 @@ function orderColumns(
   place();
 }
 
-export const PORT_SCHEME = "port://";
 // The sides of a sub-graph's ports, and which way their data goes: into the sub-graph (to inner ports) or out of it
-const PORT_SIDES = { inputs: "to", resources: "to", serves: "to", outputs: "from", calls: "from" } as const;
+const PORT_SIDES = {
+  inputs: "to",
+  resources: "to",
+  serves: "to",
+  outputs: "from",
+  calls: "from",
+  sim: "bind",
+} as const;
 
 // A sub-graph's ports: as edges between port://<name> and the inner block.port(s) each names
-function portRail(ports: unknown): string[] {
+// isInput: of the inner ports a sim: binds, which the world writes to
+function portRail(ports: unknown, isInput: (end: string) => boolean): string[] {
   const out: string[] = [];
   if (!isMap(ports)) return out;
   for (const [side, key] of Object.entries(PORT_SIDES)) {
@@ -844,7 +937,11 @@ function portRail(ports: unknown): string[] {
       const ends =
         typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
       for (const end of ends)
-        out.push(key === "to" ? `${PORT_SCHEME}${name} -> ${end}` : `${end} -> ${PORT_SCHEME}${name}`);
+        out.push(
+          key === "to" || (key === "bind" && isInput(end))
+            ? `${PORT_SCHEME}${name} -> ${end}`
+            : `${end} -> ${PORT_SCHEME}${name}`,
+        );
     }
   }
   return out;

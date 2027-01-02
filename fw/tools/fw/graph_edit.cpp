@@ -46,6 +46,11 @@ bool name_ok(const std::string& s) {  // a block's, a resource's, a port's
 }
 
 [[noreturn]] void fail(const std::string& why) { throw EditError(why); }
+// what: "mode:", of which the message says "mode: is service or job, not 'x'"
+void must_be_one_of(const Strings& all, const std::string& value, const std::string& what) {
+    if (contains(all, value)) return;
+    fail(what + " is " + joined({all.begin(), all.end() - 1}, ", ") + " or " + all.back() + ", not '" + value + "'");
+}
 
 // ---- What the file declares ----
 
@@ -204,9 +209,11 @@ std::string set_field(const std::string& text, const Strings& path, const std::s
     for (const auto& k : path) map = value_of(map, k);
     const Node* at = value_of(map, key);
     if (!at) return place(d, path, key + ": " + value);
-    if (!at->scalar())
-        fail(joined({path.begin() + static_cast<long>(std::min<std::size_t>(3, path.size())), path.end()}, ".") + "." +
+    if (!at->scalar()) {
+        const long named = path.size() > 3 ? 3 : 1;  // from a block's name, or a box's
+        fail(joined({path.begin() + std::min<long>(named, static_cast<long>(path.size())), path.end()}, ".") + "." +
              key + " is not a single value");
+    }
     return replace(d, *at, value);
 }
 // One key of the map at `path` taken out, and with the last one of a map the map itself; those of the first `keep` of
@@ -348,6 +355,24 @@ std::string set_on_error(const std::string& text, const Arguments& a) {
     return out;
 }
 
+// A block's setting that is a single value: in place, added, or taken out (its type's own, or fw's, then). Its kind,
+// on_error and the maps of its ports have operations of their own
+std::string set_block(const std::string& text, const Arguments& a) {
+    const auto name = a.need("block"), key = a.need("key");
+    must_be_one_of({"threads", "period", "actuate", "op", "max_restarts", "restart_window"}, key,
+                   "a block's setting of one value");
+    const auto value = a.text("value");
+    return value ? set_block_key(text, name, key, *value) : drop_block_keys(text, name, {key});
+}
+
+// One port's entry in a block's max_wait:, input_timeout:, watchdog: or init:; the map goes with its last
+std::string set_input(const std::string& text, const Arguments& a) {
+    const auto name = a.need("block"), port = a.need("port"), key = a.need("key");
+    must_be_one_of({"max_wait", "input_timeout", "watchdog", "init"}, key, "an input's setting");
+    const auto value = a.text("value");
+    return value ? set_block_map_key(text, name, key, port, *value) : drop_block_map_key(text, name, key, port);
+}
+
 // Where a block exists: with none in both targets, else only in these
 std::string set_targets(const std::string& text, const Arguments& a) {
     const auto name = a.need("block");
@@ -486,6 +511,20 @@ std::optional<Edge> read_edge(const Node& item) {
     return e;
 }
 
+// What an edge writes its ends in: 'a -> b' as a whole, or its from: and its to:, one or a list
+void each_endpoint(const Doc& d, const std::function<void(const Node*)>& take) {
+    const Node* edges = value_of(d.root(), "edges");
+    if (!edges || !edges->seq()) return;
+    for (const auto& e : edges->items) {
+        take(&e);
+        take(value_of(&e, "from"));
+        const Node* to = value_of(&e, "to");
+        take(to);
+        if (to && to->seq())
+            for (const auto& i : to->items) take(&i);
+    }
+}
+
 using Ends = std::function<bool(const std::string& from, const std::string& to)>;
 // The targets `goes` chooses, out of their edges; an edge with none left goes whole
 Splices cut_edges(const Doc& d, const Ends& goes) {
@@ -542,6 +581,7 @@ std::string connect(const std::string& text, const Arguments& a) {
     const auto name = (from_port ? from : to).substr(kPortScheme.size());
     const auto side = port_side(Doc(text), name);
     if (!side) fail("the sub-graph has no port '" + name + "'");
+    if (*side == "sim") fail("port '" + name + "' is bound to the world by the graph that places the sub-graph");
     const bool feeds = contains({"inputs", "resources", "serves"}, *side);
     if (from_port != feeds)
         fail("port '" + name + "' is one of the sub-graph's " + *side + ": " +
@@ -550,51 +590,96 @@ std::string connect(const std::string& text, const Arguments& a) {
     return add_port_end(text, *side, name, to);
 }
 
-// A connection's qos:. A field left out stays as written, null takes it out; with neither left the qos: goes, and the
-// QoS is the one its ports give. An edge of that one target gets it in place ('a -> b' is written as { from, to, qos }
-// for it); a target written with others, whose qos would be theirs too, moves to an edge of its own with the same link
-std::string set_edge_qos(const std::string& text, const Arguments& a) {
-    const auto from = a.need("from"), to = a.need("to");
-    if (a.given("depth") && !a.null("depth")) whole_number(a, "depth", "a connection's depth");
-    const Doc d(text);
+struct FoundEdge {
+    const Node* item;
+    Edge edge;
+};
+FoundEdge find_edge(const Doc& d, const std::string& from, const std::string& to) {
     const Node* edges = value_of(d.root(), "edges");
-    const Node* item = nullptr;
-    std::optional<Edge> e;
     if (edges && edges->seq())
         for (const auto& i : edges->items)
-            if (e = read_edge(i); e && e->is(from, to)) {
-                item = &i;
-                break;
+            if (const auto e = read_edge(i); e && e->is(from, to)) return {&i, *e};
+    fail("there is no edge " + from + " -> " + to + " in this file");
+}
+
+// A value written again in { } or [ ] on one line
+std::string flow_of(const Node& n) {
+    Strings parts;
+    for (const auto& p : n.pairs) parts.push_back(p.name() + ": " + flow_of(p.value));
+    for (const auto& i : n.items) parts.push_back(flow_of(i));
+    if (n.map()) return "{ " + joined(parts, ", ") + " }";
+    if (n.seq()) return "[" + joined(parts, ", ") + "]";
+    return n.plain ? n.value : yaml_text::plain_or_quoted(n.value, true);
+}
+
+// An option of a connection: its qos:, link: or queue:, written as it is given, or taken out. An edge of that one
+// target gets it in place ('a -> b' is written as { from, to, <option> } for it); a target written with others, whose
+// option would be theirs too, moves to an edge of its own, with the options it had there
+std::string set_edge_option(const std::string& text, const std::string& from, const std::string& to,
+                            const std::string& key, const Optional& value) {
+    const Doc d(text);
+    const auto found = find_edge(d, from, to);
+    const Node& item = *found.item;
+    const Pair* at = pair_of(&item, key);
+    if (!value && !at) return text;
+    const auto ends = "{ from: " + scalar_text(from, true) + ", to: " + scalar_text(to, true);
+    if (found.edge.to.size() > 1) {
+        auto parts = ends;
+        for (const char* k : {"qos", "link", "queue"})
+            if (k != key) {
+                if (const Node* other = value_of(&item, k)) parts += std::string(", ") + k + ": " + flow_of(*other);
+            } else if (value) {
+                parts += ", " + key + ": " + *value;
             }
-    if (!item) fail("there is no edge " + from + " -> " + to + " in this file");
-    const Pair* at = pair_of(item, "qos");
-    Strings fields;
-    for (const char* key : {"reliability", "depth"})
-        if (const auto v = a.given(key) ? a.text(key) : scalar_string(value_of(value_of(at), key)))
-            fields.push_back(std::string(key) + ": " + *v);
-    const auto value = "{ " + joined(fields, ", ") + " }";
-    if (e->to.size() > 1) {
-        if (fields.empty() && !at) return text;  // nothing written to take out
-        // Out of the others, into one of its own; the others keep their qos
-        auto parts = "{ from: " + scalar_text(from, true) + ", to: " + scalar_text(to, true);
-        if (!fields.empty()) parts += ", qos: " + value;
-        if (const auto link = scalar_string(value_of(item, "link"))) parts += ", link: " + *link;
         const Doc again(
             spliced(text, cut_edges(d, [&](const auto& f, const auto& t) { return f == from && t == to; })));
         return place(again, {"edges"}, "- " + parts + " }");
     }
-    if (item->scalar()) {
-        if (fields.empty()) return text;
-        return replace(
-            d, *item,
-            "{ from: " + scalar_text(from, true) + ", to: " + scalar_text(to, true) + ", qos: " + value + " }");
+    if (item.scalar()) return replace(d, item, ends + ", " + key + ": " + *value + " }");
+    if (!value) return drop(d, item, nullptr, *at);
+    if (!at) return spliced(text, d.insert_into(item, {}, key + ": " + *value));
+    const auto colon = d.colon_after(at->key);
+    return replace(d, colon + 1, std::max(colon + 1, at->value.end), " " + *value);
+}
+
+// A field left out stays as written, null takes it out; with neither left the qos: goes, and the QoS is the one its
+// ports give
+std::string set_edge_qos(const std::string& text, const Arguments& a) {
+    const auto from = a.need("from"), to = a.need("to");
+    if (a.given("depth") && !a.null("depth")) whole_number(a, "depth", "a connection's depth");
+    Strings fields;
+    {
+        const Doc d(text);
+        const Node* now = value_of(find_edge(d, from, to).item, "qos");
+        for (const char* key : {"reliability", "depth"})
+            if (const auto v = a.given(key) ? a.text(key) : scalar_string(value_of(now, key)))
+                fields.push_back(std::string(key) + ": " + *v);
     }
-    if (fields.empty()) return at ? drop(d, *item, nullptr, *at) : text;
-    if (at) {
-        const auto colon = d.colon_after(at->key);
-        return replace(d, colon + 1, std::max(colon + 1, at->value.end), " " + value);
+    return set_edge_option(text, from, to, "qos",
+                           fields.empty() ? std::nullopt : Optional("{ " + joined(fields, ", ") + " }"));
+}
+
+// How a connection between boxes travels, whatever the run's profile
+std::string set_edge_link(const std::string& text, const Arguments& a) {
+    const auto link = a.text("link");
+    if (link) must_be_one_of({"shm", "ros"}, *link, "a connection's link");
+    return set_edge_option(text, a.need("from"), a.need("to"), "link", link);
+}
+
+// The queue of a connection into a URI: what waits for its file to be written. policy left out stays as written, null
+// takes it out; no depth takes the queue out
+std::string set_edge_queue(const std::string& text, const Arguments& a) {
+    const auto from = a.need("from"), to = a.need("to");
+    if (!a.given("depth") || a.null("depth")) return set_edge_option(text, from, to, "queue", std::nullopt);
+    const auto depth = std::to_string(whole_number(a, "depth", "a queue's depth"));
+    Optional policy = a.text("policy");
+    {
+        const Doc d(text);
+        const Node* now = value_of(find_edge(d, from, to).item, "queue");
+        if (!a.given("policy")) policy = scalar_string(value_of(now, "policy"));
     }
-    return spliced(text, d.insert_into(*item, {}, "qos: " + value));
+    return set_edge_option(text, from, to, "queue",
+                           policy ? "{ depth: " + depth + ", policy: " + *policy + " }" : depth);
 }
 
 // ---- Taps ----
@@ -607,6 +692,18 @@ std::string tap_node(const std::string& kind, const std::string& ref) {
     if (kind == "key" || kind == "probe" || (kind != "resource" && ref.find('/') != std::string::npos))
         return before_first(ref, '/');
     return kind == "output" ? node_of(ref) : ref;
+}
+
+// The tap of this in the file's taps:, whose list this is; null: none
+const Node* find_tap(const Node* list, const std::string& kind, const std::string& ref) {
+    if (!list || !list->seq()) return nullptr;
+    for (const auto& i : list->items) {
+        // What a tap is of: the first kind it names
+        const auto k = std::find_if(kTapKinds.begin(), kTapKinds.end(),
+                                    [&](const auto& x) { return scalar_string(value_of(&i, x)).has_value(); });
+        if (k != kTapKinds.end() && *k == kind && scalar_string(value_of(&i, kind)) == ref) return &i;
+    }
+    return nullptr;
 }
 
 // One switch of a tap on or off. A tap with neither on is taken out; recording sets tap_record: true on the box it is
@@ -635,17 +732,7 @@ std::string set_tap(const std::string& before, const Arguments& a) {
     const Pair* pair = pair_of(d.root(), "taps");
     const Node* list = value_of(pair);
     if (!is_empty(list) && !list->seq()) fail("taps: is not a list: change it in the text");
-    const Node* item = nullptr;
-    if (list && list->seq())
-        for (const auto& i : list->items) {
-            // What a tap is of: the first kind it names
-            const auto k = std::find_if(kTapKinds.begin(), kTapKinds.end(),
-                                        [&](const auto& x) { return scalar_string(value_of(&i, x)).has_value(); });
-            if (k != kTapKinds.end() && *k == kind && scalar_string(value_of(&i, kind)) == ref) {
-                item = &i;
-                break;
-            }
-        }
+    const Node* item = find_tap(list, kind, ref);
     if (!item) {
         if (!on) return text;
         return place(d, {"taps"},
@@ -661,6 +748,25 @@ std::string set_tap(const std::string& before, const Arguments& a) {
     if (!at) return spliced(text, d.insert_into(*item, {}, which + ": true"));
     if (!at->value.scalar()) fail("the tap's " + which + " is not true or false: change it in the text");
     return replace(d, at->value, "true");
+}
+
+// How often: a resource's tap is sampled every period, which it must have; a trace's whole state is written every
+// checkpoint (3s when it is not said)
+std::string set_tap_option(const std::string& text, const Arguments& a) {
+    const auto kind = a.need("kind"), ref = a.need("ref"), key = a.need("key");
+    must_be_one_of({"period", "checkpoint"}, key, "a tap's option");
+    if (kind != (key == "period" ? "resource" : "trace"))
+        fail(key + " is of a " + (key == "period" ? "resource" : "trace") + "'s tap, not of " +
+             (kind == "output" ? "an " : "a ") + kind + "'s");
+    const auto value = a.text("value");
+    if (!value && key == "period") fail("a resource's tap needs its period: how often it is sampled");
+    const Doc d(text);
+    const Node* item = find_tap(value_of(d.root(), "taps"), kind, ref);
+    if (!item) fail("there is no tap of the " + kind + " '" + ref + "' in this file");
+    const Pair* at = pair_of(item, key);
+    if (!value) return at ? drop(d, *item, nullptr, *at) : text;
+    if (!at) return spliced(text, d.insert_into(*item, {}, key + ": " + scalar_text(*value, item->flow)));
+    return set_after_colon(d, *at, scalar_text(*value, item->flow));
 }
 
 // The taps' names rewritten in place: what `to` gives for a tap's output, trace, key or probe (none: left as it is)
@@ -682,9 +788,10 @@ std::string retarget_taps(const std::string& text,
 
 // ---- A sub-graph file's ports and probes ----
 
-// Which key of a port names its inner ends: data goes in to them, or out from them
+// Which key of a port names its inner ends: data goes in to them, or out from them; a sim port's is the one a graph
+// that places the sub-graph binds to the world
 const std::vector<std::pair<std::string, std::string>> kPortKeys = {
-    {"inputs", "to"}, {"resources", "to"}, {"serves", "to"}, {"outputs", "from"}, {"calls", "from"}};
+    {"inputs", "to"}, {"resources", "to"}, {"serves", "to"}, {"outputs", "from"}, {"calls", "from"}, {"sim", "bind"}};
 
 // The value that lists a port's inner ends (a scalar or a list), and the key it is under
 struct PortEnds {
@@ -696,8 +803,6 @@ PortEnds port_ends(const Pair& port, const std::string& end) {
     const Pair* p = pair_of(&port.value, end);
     return {value_of(p), p ? &p->key : nullptr};
 }
-// A sim port's inner port: { bind: block.port }
-const Node* sim_bind(const Pair& port) { return value_of(&port.value, "bind"); }
 
 // The side a port of the sub-graph is on
 Optional port_side(const Doc& d, const std::string& name) {
@@ -760,12 +865,19 @@ std::string drop_port_ends(const std::string& text,
         }
         add(d.cut(all->value, &all->key, [&](std::size_t i) { return whole.count(i) > 0; }));
     }
-    if (const Pair* sim = pair_of(ports, "sim"); sim && sim->value.map())
-        add(d.cut(sim->value, &sim->key, [&](std::size_t i) {
-            const Node* bind = sim_bind(sim->value.pairs[i]);
-            return bind && bind->scalar() && goes(sim->value.pairs[i].name(), bind->value);
-        }));
     return spliced(text, out);
+}
+
+// The graphs that place the sub-graph connect its ports by name: they are other files, which are not changed here
+std::string rename_port(const std::string& text, const Arguments& a) {
+    const auto from = a.need("from"), to = a.need("to");
+    if (!name_ok(to)) fail("'" + to + "' cannot be a port's name: letters, digits and _, not starting with a digit");
+    const Doc d(text);
+    const auto side = port_side(d, from);
+    if (!side) fail("the sub-graph has no port '" + from + "'");
+    if (from == to) return text;
+    if (const auto taken = port_side(d, to)) fail("the sub-graph has a port '" + to + "' already (" + *taken + ")");
+    return replace(d, pair_of(value_of(value_of(d.root(), "ports"), *side), from)->key, to);
 }
 
 // Entries out of the probes; a probe left with none goes. only: of that probe, else of each
@@ -932,12 +1044,71 @@ std::string rename_box(const std::string& text, const Arguments& a) {
     if (!own) fail("there is no box '" + from + "' in this file");
     return from == to ? text : replace(d, own->key, new_box_name(d, to));
 }
+const Pair& find_box(const Doc& d, const std::string& name) {
+    const Pair* box = pair_of(value_of(d.root(), "boxes"), name);
+    if (!box || !box->value.map()) fail("there is no box '" + name + "' written as a map in this file");
+    return *box;
+}
 std::string set_box(const std::string& text, const Arguments& a) {
     const Doc d(text);
     const auto name = a.need("box");
-    const Pair* box = pair_of(value_of(d.root(), "boxes"), name);
-    if (!box || !box->value.map()) fail("there is no box '" + name + "' written as a map in this file");
-    return set_single(d, {"boxes", name}, *box, a.need("key"), a.text("value"), name);
+    return set_single(d, {"boxes", name}, find_box(d, name), a.need("key"), a.text("value"), name);
+}
+
+// What happens when a box's process crashes. As on_error of a block: report is the default, so it is taken out, and
+// with it what only a restart has; restart needs its backoff, which the framework does not choose
+std::string set_on_crash(const std::string& before, const Arguments& a) {
+    const auto name = a.need("box"), value = a.need("value");
+    const auto backoff = a.text("backoff");
+    must_be_one_of({"report", "restart"}, value, "on_crash:");
+    if (value == "restart" && !backoff)
+        fail("on_crash: restart needs restart_backoff (how long to wait before each restart)");
+    const Doc d(before);
+    const Pair& box = find_box(d, name);
+    if (value == "report") {
+        const Strings keys = {"on_crash", "restart_backoff", "max_restarts", "restart_window"};
+        return spliced(before, d.cut(box.value, &box.key,
+                                     [&](std::size_t i) { return contains(keys, box.value.pairs[i].name()); }));
+    }
+    const auto text = set_single(d, {"boxes", name}, box, "on_crash", value, name);
+    const Doc now(text);
+    return set_single(now, {"boxes", name}, find_box(now, name), "restart_backoff", backoff, name);
+}
+
+// A box's priority:. A field left out stays as written, null (and lock_memory false, and no cpus) takes it out, and
+// priority: with its last. nice and realtime are two ways to schedule it: one takes the other out
+std::string set_priority(const std::string& before, const Arguments& a) {
+    const auto name = a.need("box");
+    const Strings path = {"boxes", name, "priority"};
+    auto cpus = a.list("cpus");
+    for (auto& c : cpus) {
+        c = trim(c);
+        if (c.empty() || !std::all_of(c.begin(), c.end(), [](unsigned char x) { return std::isdigit(x); }))
+            fail("cpus are CPU numbers, 0 or more, not '" + c + "'");
+    }
+    if (a.text("nice") && a.text("realtime")) fail("a box has nice or realtime, not both");
+    std::string text = before;
+    {
+        const Doc d(text);
+        const Node* now = value_of(&find_box(d, name).value, "priority");
+        if (!is_empty(now) && !now->map()) fail(name + ".priority is not a map: change it in the text");
+    }
+    const auto set = [&](const char* key, const Optional& value) {
+        text = value ? set_field(text, path, key, *value) : drop_field(text, path, key, 2);
+    };
+    for (const auto& [key, other] : {std::pair{"nice", "realtime"}, std::pair{"realtime", "nice"}})
+        if (a.given(key)) {
+            if (a.text(key)) set(other, std::nullopt);
+            set(key, a.text(key));
+        }
+    if (a.given("cpus")) {
+        const Doc d(text);
+        const Pair* at = pair_of(value_of(&find_box(d, name).value, "priority"), "cpus");
+        if (cpus.empty() || !at) set("cpus", cpus.empty() ? std::nullopt : Optional("[" + joined(cpus, ", ") + "]"));
+        else text = set_after_colon(d, *at, "[" + joined(cpus, ", ") + "]");
+    }
+    if (a.given("lock_memory")) set("lock_memory", a.flag("lock_memory", false) ? Optional("true") : std::nullopt);
+    return text;
 }
 
 std::string set_group_blocks(const std::string& text, const std::string& name, const Strings& blocks);
@@ -1021,15 +1192,7 @@ std::string rename(const std::string& text, const Arguments& a) {
         }
         if (done > 0) out.push_back({start, n->end, now + source.substr(done)});
     };
-    if (const Node* edges = value_of(d.root(), "edges"); edges && edges->seq())
-        for (const auto& e : edges->items) {
-            in_endpoint(&e);
-            in_endpoint(value_of(&e, "from"));
-            const Node* t = value_of(&e, "to");
-            in_endpoint(t);
-            if (t && t->seq())
-                for (const auto& i : t->items) in_endpoint(&i);
-        }
+    each_endpoint(d, in_endpoint);
     if (const Node* taps = value_of(d.root(), "taps"); taps && taps->seq())
         for (const auto& t : taps->items) {
             in_endpoint(value_of(&t, "output"));
@@ -1063,9 +1226,6 @@ std::string rename(const std::string& text, const Arguments& a) {
                 if (v->scalar()) inner(v, true, node_of(v->value));
                 for (const auto& i : v->items) inner(&i, v->flow, node_of(i.value));
             }
-    if (const Node* sim = value_of(ports, "sim"); sim && sim->map())
-        for (const auto& port : sim->pairs)
-            if (const Node* bind = sim_bind(port)) inner(bind, true, node_of(bind->value));
     // A probe's entries: block.port, or a behavior block's trace (block)
     if (const Node* probes = value_of(d.root(), "probes"); probes && probes->map())
         for (const auto& probe : probes->pairs)
@@ -1081,13 +1241,25 @@ const Pair& find_group(const Doc& d, const std::string& name) {
     return *g;
 }
 
+void must_be_a_new_group(const Doc& d, const std::string& name) {
+    if (!fw::internal::plain_name(name))
+        fail("'" + name + "' cannot be a group's name: letters, digits and _, starting with a letter");
+    if (pair_of(value_of(d.root(), "groups"), name)) fail("there is a group '" + name + "' already");
+}
+std::string rename_group(const std::string& text, const Arguments& a) {
+    const Doc d(text);
+    const auto from = a.need("from"), to = a.need("to");
+    const Pair& g = find_group(d, from);
+    if (from == to) return text;
+    must_be_a_new_group(d, to);
+    return replace(d, g.key, to);
+}
+
 // One line, so the file shows the group at a glance: arm_loop: { period: 2ms, blocks: [enc, pid, motor] }
 std::string add_group(const std::string& text, const Arguments& a) {
     const auto name = a.need("name");
-    if (!fw::internal::plain_name(name))
-        fail("'" + name + "' cannot be a group's name: letters, digits and _, starting with a letter");
     const Doc d(text);
-    if (pair_of(value_of(d.root(), "groups"), name)) fail("there is a group '" + name + "' already");
+    must_be_a_new_group(d, name);
     auto fields = "period: " + a.need("period") + ", blocks: [" + joined(a.list("blocks"), ", ") + "]";
     for (const char* key : {"jitter_warn", "rt_priority", "cpu"})
         if (const auto v = a.text(key)) fields += std::string(", ") + key + ": " + *v;
@@ -1145,20 +1317,37 @@ std::string set_sim_time(const std::string& text, const Arguments& a) {
 // A setting of the graph itself. What it is without is taken out rather than written, as use_sim_time's is
 std::string set_graph(const std::string& text, const Arguments& a) {
     const auto key = a.need("key");
-    if (key != "mode") fail("of the graph itself mode is set here, not '" + key + "'");
+    must_be_one_of({"mode", "cores", "ros_distro"}, key, "a setting of the graph itself");
     const auto value = a.text("value");
-    if (value && *value != "service" && *value != "job") fail("mode: is service or job, not '" + *value + "'");
+    if (!value && key == "ros_distro") fail("a graph needs its ros_distro: the ROS distribution it is for");
+    if (value && key == "mode") must_be_one_of({"service", "job"}, *value, "mode:");
+    if (value && key == "cores") whole_number(a, "value", "cores:");
     const Doc d(text);
     const Pair* at = pair_of(d.root(), key);
     const auto now = at ? scalar_string(&at->value) : std::nullopt;
     if (!value || *value == "service") return at && now != value ? drop(d, *d.root(), nullptr, *at) : text;
     if (at) {
         if (!now) fail(key + ": is not a single value: change it in the text");
-        return replace(d, at->value, *value);
+        return replace(d, at->value, scalar_text(*value, false));
     }
-    const auto line = key + ": " + *value;
-    if (const auto out = after_key(d, {"use_sim_time", "ros_distro", "version"}, line)) return *out;
+    const auto line = key + ": " + scalar_text(*value, false);
+    Strings above = {"version"};
+    if (key != "ros_distro") above.insert(above.begin(), {"use_sim_time", "ros_distro"});
+    if (key == "cores") above.insert(above.begin(), "mode");
+    if (const auto out = after_key(d, above, line)) return *out;
     return place(d, {}, line);
+}
+
+// A sub-graph file's description, as its library entry and the graph that places it show it: under version:
+std::string set_description(const std::string& text, const Arguments& a) {
+    const Doc d(text);
+    const Pair* at = pair_of(d.root(), "description");
+    const auto value = a.text("value");
+    if (!value || trim(*value).empty()) return at ? drop(d, *d.root(), nullptr, *at) : text;
+    const auto written = yaml_text::plain_or_quoted(trim(*value), false);
+    if (at) return set_after_colon(d, *at, written);
+    if (const auto out = after_key(d, {"version"}, "description: " + written)) return *out;
+    return place(d, {}, "description: " + written);
 }
 
 // The world's settings: sim: mode or step_timeout, in place, added, or taken out. A new sim: goes after robots:, as the
@@ -1236,6 +1425,34 @@ std::string replace_robot(const std::string& text, const Arguments& a) {
     if (!robot->value.written()) fail("robots: " + robot->name() + " has no value to change: change it in the text");
     return replace(d, robot->value, robot_fields(a));
 }
+// The robot's name in the graph: in robots:, the robot:// connections and the robot: of a block
+std::string rename_robot(const std::string& text, const Arguments& a) {
+    const Doc d(text);
+    const auto to = a.need("name");
+    const Pair* robot = robot_of(d);
+    if (!robot) fail("the graph has no robot yet: Add robot… first");
+    if (to.empty() || !std::all_of(to.begin(), to.end(), [](unsigned char c) {
+            return (c >= 'a' && c <= 'z') || std::isdigit(c) || c == '_';
+        }))
+        fail("'" + to + "' cannot be a robot's name: a-z, 0-9 and _");
+    if (robot->name() == to) return text;
+    Splices out = {{robot->key.start, robot->key.end, to}};
+    const std::string uri = "robot://" + robot->name();
+    const auto in_endpoint = [&](const Node* n) {
+        if (!n || !n->string()) return;
+        const auto start = d.source_start(*n);
+        for (auto i = text.find(uri, start); i != std::string::npos && i < n->end; i = text.find(uri, i + 1))
+            if (const auto end = i + uri.size(); end == n->end || text[end] == '/')
+                out.push_back({end - robot->name().size(), end, to});
+    };
+    each_endpoint(d, in_endpoint);
+    for (const auto& x : declared(d))
+        if (const Node* of = value_of(&x.pair->value, "robot");
+            x.section == "blocks" && scalar_string(of) == robot->name())
+            out.push_back(d.over(*of, to));
+    return spliced(text, out);
+}
+
 // The world's instance the graph drives (a world with several robots of its kind): in the robots: entry, its one place
 std::string set_instance(const std::string& text, const Arguments& a) {
     const Doc d(text);
@@ -1250,8 +1467,22 @@ std::string set_instance(const std::string& text, const Arguments& a) {
     return place(d, {"robots", robot->name()}, "instance: " + written);
 }
 
+// The connections from an output and its taps taken out
+std::string drop_output_uses(const std::string& text, const std::string& output) {
+    const Doc d(text);
+    auto out = cut_edges(d, [&](const std::string& from, const std::string&) { return from == output; });
+    if (const Pair* taps = pair_of(d.root(), "taps"); taps && taps->value.seq()) {
+        const auto cut = d.cut(taps->value, &taps->key, [&](std::size_t i) {
+            return scalar_string(value_of(&taps->value.items[i], "output")) == output;
+        });
+        out.insert(out.end(), cut.begin(), cut.end());
+    }
+    return spliced(text, out);
+}
+
 // A port of a block bound to one of the robot's resources, in the block's sim:. Unbound, sim: goes with its last
-// binding; and a block only in the world, which names no kind and whose bindings are its ports, goes with it too
+// binding. The bindings of a block only in the world, which names no kind, are its ports: one goes with its
+// connections and taps, and the last one with the block
 std::string bind_sim(const std::string& text, const Arguments& a) {
     const auto name = a.need("block"), port = a.need("port");
     if (const auto resource = a.text("resource")) return set_block_map_key(text, name, "sim", port, *resource);
@@ -1263,8 +1494,10 @@ std::string bind_sim(const std::string& text, const Arguments& a) {
             const bool world_only = !pair_of(&x.pair->value, "subgraph") &&
                                     std::none_of(kBlockKinds.begin(), kBlockKinds.end(),
                                                  [&](const auto& k) { return pair_of(&x.pair->value, k); });
-            if (world_only && sim && sim->map() && sim->pairs.size() == 1 && pair_of(sim, port))
-                return remove(text, {name}, {}, {}, {});
+            if (world_only && sim && sim->map() && pair_of(sim, port))
+                return sim->pairs.size() == 1
+                           ? remove(text, {name}, {}, {}, {})
+                           : drop_block_map_key(drop_output_uses(text, name + "." + port), name, "sim", port);
             break;
         }
     }
@@ -1432,6 +1665,17 @@ const std::vector<Operation>& operations() {
           {"depth", Kind::number, false, "empty: taken out"}},
          "a connection's qos:",
          set_edge_qos},
+        {"set_edge_link",
+         {kFrom, kTo, {"link", Kind::text, false, "shm or ros; empty: the run's profile decides"}},
+         "how a connection between boxes travels",
+         set_edge_link},
+        {"set_edge_queue",
+         {kFrom,
+          kTo,
+          {"depth", Kind::number, false, "empty or left out: taken out"},
+          {"policy", Kind::text, false, "drop_oldest or drop_newest; empty: taken out"}},
+         "the queue of a connection into a URI",
+         set_edge_queue},
         {"set_queue",
          {kBlock,
           kPort,
@@ -1445,6 +1689,19 @@ const std::vector<Operation>& operations() {
           {"backoff", Kind::text, false, "how long restart waits first"}},
          "what a block in error does",
          set_on_error},
+        {"set_block",
+         {kBlock,
+          {"key", Kind::text, true, "threads, period, actuate, op, max_restarts or restart_window"},
+          {"value", Kind::text, false, "empty: taken out"}},
+         "a setting of a block that is a single value",
+         set_block},
+        {"set_input",
+         {kBlock,
+          kPort,
+          {"key", Kind::text, true, "max_wait, input_timeout, watchdog or init"},
+          {"value", Kind::text, false, "empty: taken out"}},
+         "a setting of a block's input",
+         set_input},
         {"set_targets",
          {kBlock, {"targets", Kind::list, false, "real, sim; empty: both"}},
          "the targets a block is in",
@@ -1487,6 +1744,13 @@ const std::vector<Operation>& operations() {
           {"period", Kind::text, false, "a resource's: how often (1s)"}},
          "a tap that every run has",
          set_tap},
+        {"set_tap_option",
+         {{"kind", Kind::text, true, "resource or trace"},
+          {"ref", Kind::text, true, "the resource, or the tree"},
+          {"key", Kind::text, true, "period (a resource's) or checkpoint (a trace's)"},
+          {"value", Kind::text, false, "empty: taken out"}},
+         "how often a tap of the file is sampled, or writes its whole state",
+         set_tap_option},
         {"add_box", {{"name", Kind::text, true, "its name"}}, "an empty box", add_box},
         {"rename_box",
          {{"from", Kind::text, true, "the box"}, {"to", Kind::text, true, "its new name"}},
@@ -1498,6 +1762,20 @@ const std::vector<Operation>& operations() {
           {"value", Kind::text, false, "empty: taken out"}},
          "a setting of a box that is a single value",
          set_box},
+        {"set_on_crash",
+         {{"box", Kind::text, true, "the box"},
+          {"value", Kind::text, true, "report or restart"},
+          {"backoff", Kind::text, false, "how long restart waits first"}},
+         "what happens when a box's process crashes",
+         set_on_crash},
+        {"set_priority",
+         {{"box", Kind::text, true, "the box"},
+          {"nice", Kind::number, false, "-20 to 19; empty: taken out, as the others"},
+          {"realtime", Kind::number, false, "1 to 99, in place of nice"},
+          {"cpus", Kind::list, false, "the CPUs its process runs on"},
+          {"lock_memory", Kind::flag, false, "its memory is never paged out"}},
+         "the priority of a box's process",
+         set_priority},
         {"move_to_box",
          {{"nodes", Kind::list, true, "blocks and resources"}, {"box", Kind::text, true, "where they go"}},
          "blocks and resources to another box, and out of their group",
@@ -1511,6 +1789,10 @@ const std::vector<Operation>& operations() {
           {"cpu", Kind::number, false, "the CPU it is pinned to"}},
          "a control-loop group",
          add_group},
+        {"rename_group",
+         {{"from", Kind::text, true, "the group"}, {"to", Kind::text, true, "its new name"}},
+         "a group",
+         rename_group},
         {"set_group_blocks",
          {{"group", Kind::text, true, "the group"}, {"blocks", Kind::list, true, "empty: the group goes"}},
          "the blocks of a group",
@@ -1523,9 +1805,15 @@ const std::vector<Operation>& operations() {
          set_group},
         {"set_sim_time", {{"on", Kind::flag, false, "true unless given"}}, "use_sim_time:", set_sim_time},
         {"set_graph",
-         {{"key", Kind::text, true, "mode"}, {"value", Kind::text, false, "service or job; empty: taken out"}},
+         {{"key", Kind::text, true, "mode, cores or ros_distro"},
+          {"value", Kind::text, false,
+           "service or job; the cores of the machine it is for; its ROS distribution; empty: taken out"}},
          "a setting of the graph itself",
          set_graph},
+        {"set_description",
+         {{"value", Kind::text, false, "empty: taken out"}},
+         "what a sub-graph file says it does",
+         set_description},
         {"set_sim",
          {{"key", Kind::text, true, "mode or step_timeout"}, {"value", Kind::text, false, "empty: taken out"}},
          "a setting of the simulated world",
@@ -1544,6 +1832,10 @@ const std::vector<Operation>& operations() {
           {"instance", Kind::text, false, "the world's"}},
          "another robot under the name of the one there",
          replace_robot},
+        {"rename_robot",
+         {{"name", Kind::text, true, "its new name"}},
+         "the graph's robot, in the connections to its hardware too",
+         rename_robot},
         {"set_instance",
          {{"instance", Kind::text, false, "empty: taken out"}},
          "which of the world's robots the graph drives",
@@ -1566,11 +1858,15 @@ const std::vector<Operation>& operations() {
          "where a hardware field comes from",
          map_hardware},
         {"add_port",
-         {{"side", Kind::text, true, "inputs, outputs, resources, calls or serves"},
+         {{"side", Kind::text, true, "inputs, outputs, resources, calls, serves or sim"},
           {"name", Kind::text, true, "its name"},
           {"end", Kind::text, true, "the inner block.port"}},
          "a port of a sub-graph file",
          add_port},
+        {"rename_port",
+         {{"from", Kind::text, true, "the port"}, {"to", Kind::text, true, "its new name"}},
+         "a port of a sub-graph file; the graphs that place it are not changed",
+         rename_port},
         {"add_probe",
          {{"probe", Kind::text, true, "its name"}, {"entries", Kind::list, true, "block.port, or a tree's block"}},
          "entries to a probe of a sub-graph file, which is made when it is not there",

@@ -7,6 +7,7 @@ dpkg-deb; no container and no network.
 usage: lint/test_scripts.py
 """
 
+import fnmatch
 import json
 import os
 import pathlib
@@ -63,6 +64,8 @@ def ci_changes():
         ("pull_request", ["fw/tests/fixtures/agent_messages.json"], ({"cpp", "editor"}, "", one)),
         ("pull_request", ["fw/tests/fixtures/graph_operations.json"], ({"cpp", "editor"}, "", one)),
         ("pull_request", ["fw/tests/fixtures/tree_operations.json"], ({"cpp", "editor"}, "", one)),
+        ("pull_request", ["fw/tests/fixtures/graph_keys.yaml"], ({"cpp", "editor"}, "", one)),
+        ("pull_request", ["fw/docs/en/reference/commands.md"], ({"cpp", "editor"}, "-L docs", one)),
         ("pull_request", ["fw/include/fw/sim_protocol.hpp"], ({"cpp", "deb", "editor", "lint"}, "", one)),
         ("push", ["fw/src/units.cpp"], ({"cpp", "deb", "editor", "examples", "lint"}, "", both)),
         ("pull_request", ["fw/tests/fixtures/rules/bindings.yaml"], ({"cpp", "editor"}, "", one)),
@@ -99,18 +102,18 @@ def ci_changes():
     check(not unknown, f"every file has a rule in kind() of ci_changes.sh: {unknown}")
 
     # What the editor's, the viewer's and the host's tests read outside their packages ("../../../tests/...",
-    # path.join(<package>, "../src/...")): a change to it runs those tests too
+    # path.join(<package>, "../src/..."), `../tests/fixtures/${what}.yaml`): a change to it runs those tests too
     package = re.compile(r"^fw/(editor|viewer|host)/(test|bench)/.*\.tsx?$")
-    read = re.compile(r'"(?:\.\./)+((?:include|src|tests|tools|docs|examples|fw_msgs|cmake)/[^"]+)"')
+    read = re.compile(r'(["`])(?:\.\./)+((?:include|src|tests|tools|docs|examples|fw_msgs|cmake)/[^"`]+)\1')
     outside = set()
     for ts in filter(package.match, tracked):
         for line in (ROOT / ts).read_text().splitlines():
             if re.match(r"\s*(import|export)\b", line) or ' from "' in line or "import(" in line:
                 continue
-            outside |= {"fw/" + m.rstrip("/") for m in read.findall(line)}
+            outside |= {"fw/" + re.sub(r"\$\{[^}]*\}", "*", m[1]).rstrip("/") for m in read.findall(line)}
     check(len(outside) >= 5, f"the reads outside the packages were found: {sorted(outside)}")
     for target in sorted(outside):
-        files = [f for f in tracked if f == target or f.startswith(target + "/")]
+        files = [f for f in tracked if fnmatch.fnmatch(f, target) or f.startswith(target + "/")]
         check(files, f"{target}, read by a TypeScript test, is in git")
         for f in files:
             got = on("pull_request", f)

@@ -70,6 +70,11 @@
         "category": "fw"
       },
       {
+        "command": "fw.viewer.pruneRecordings",
+        "title": "Remove Old Recordings…",
+        "category": "fw"
+      },
+      {
         "command": "fw.viewer.noteRecording",
         "title": "Add Note…",
         "category": "fw"
@@ -96,6 +101,11 @@
           "command": "fw.viewer.refreshRecordings",
           "when": "view == fw.recordings",
           "group": "navigation"
+        },
+        {
+          "command": "fw.viewer.pruneRecordings",
+          "when": "view == fw.recordings",
+          "group": "1_edit"
         }
       ],
       "commandPalette": [
@@ -148,6 +158,11 @@
           "command": "fw.viewer.deleteRecording",
           "when": "view == fw.recordings && (viewItem =~ /^fw\\.session\\.managed(\\.interrupted)?$/ || viewItem == fw.recording.file)",
           "group": "2_delete@1"
+        },
+        {
+          "command": "fw.viewer.pruneRecordings",
+          "when": "view == fw.recordings && viewItem == fw.recordings.place",
+          "group": "2_delete@2"
         },
         {
           "command": "fw.viewer.revealRecording",

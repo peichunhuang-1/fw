@@ -17,6 +17,7 @@ export interface ParamsSchema {
   type: string;
   hardware?: boolean; // FW_HARDWARE: its values are the robot's (robot://)
   fields: ParamsField[];
+  groups?: { name: string; persist: string }[]; // persist: ask or never
 }
 
 function fieldLines(
@@ -64,7 +65,7 @@ export function paramsFileText(uses: ParamsUse[], schemas: ReadonlyMap<string, P
   const out: string[] = [];
   for (const scope of scopes) {
     const types = [...new Set(known.filter((u) => u.scope === scope).map((u) => u.type))];
-    const path = scope.split("/").filter(Boolean);
+    const path = scopePath(scope);
     path.forEach((key, depth) => out.push(`${"  ".repeat(depth)}${key}:`));
     const indent = "  ".repeat(path.length);
     out.push(`${indent}# ${types.join(", ")}: its fields and their defaults`);
@@ -85,6 +86,7 @@ export function configTarget(uri: string): { file: string; scope: string } | nul
   const [file, rest = ""] = uri.slice("config://".length).split("#", 2);
   return file ? { file, scope: beforeFirst(rest, ":").replace(/^\//, "") } : null;
 }
+export const scopePath = (scope: string) => scope.split("/").filter(Boolean);
 
 function yamlDefaultText(v: unknown): string | null {
   if (v === undefined || v === null) return null;

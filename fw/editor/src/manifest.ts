@@ -8,6 +8,7 @@ import type { TopicQos } from "../shared/ros_topics";
 import { lastLine, runFw } from "./fw_process";
 import type { ParamsSchema } from "./params_template";
 
+type MaxWait = number | "unbounded" | null;
 type NullableQos = { [K in keyof TopicQos]?: TopicQos[K] | null };
 interface ManifestPort {
   name: string;
@@ -17,6 +18,7 @@ interface ManifestPort {
   params?: string | null;
   inout?: boolean; // a BT algorithm's fw::InOut<T>
   watchdog_ns?: number | null; // an actuator's WATCHDOG
+  max_wait_ns?: MaxWait; // its MAX_WAIT
   queue?: Queue | null; // an input's QUEUE
   stream?: number | null; // an output's STREAM(n)
 }
@@ -34,6 +36,7 @@ export interface ManifestHandler {
   calls: string[];
   resources: string[];
   emergency?: boolean; // an actuator's ON_EMERGENCY
+  period?: { period_ns: number; catchup: boolean } | null;
 }
 export interface ManifestBlock {
   name: string;
@@ -47,7 +50,7 @@ export interface ManifestBlock {
   serves: ManifestCall[];
   resources: { name: string; type: string; file?: boolean }[];
   handlers?: ManifestHandler[];
-  options?: { reentrant?: boolean; threads?: number; restart_process?: boolean };
+  options?: { reentrant?: boolean; threads?: number; restart_process?: boolean; max_wait_ns?: MaxWait };
   prefix?: string | null; // a filesystem plugin's
   // A ROS boundary block's own bindings
   ros?: { defaults?: Record<string, { topic?: string; qos?: NullableQos }>; tf_output?: boolean } | null;

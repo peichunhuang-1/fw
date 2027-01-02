@@ -32,8 +32,10 @@ kind() {
     fw/src/* | fw/include/* | fw/tools/* | fw/fw_msgs/* | fw/cmake/* | fw/CMakeLists.txt | fw/third_party/*) echo code ;;
     # ctest compares them with fw's C++ (viewer_fixture, agent_messages, fw_graph, fw_tree) or runs fw on them, and the editor's
     # and the viewer's tests read them
-    fw/viewer/test/fixtures/* | fw/tests/fixtures/agent_messages.json | fw/tests/fixtures/*_operations.json | fw/tests/fixtures/rules/* | fw/tests/fixtures/ekf_nav/graphs/*) echo fixtures ;;
+    fw/viewer/test/fixtures/* | fw/tests/fixtures/agent_messages.json | fw/tests/fixtures/*_operations.json | fw/tests/fixtures/*_keys.yaml | fw/tests/fixtures/rules/* | fw/tests/fixtures/ekf_nav/graphs/*) echo fixtures ;;
     fw/tests/* | fw/bench/* | fw/examples/*.cpp | fw/examples/*.hpp | fw/examples/demo/*) echo tests ;;
+    # The pages the editor's tests read as well: the commands, and the defaults of a graph's settings
+    fw/docs/en/reference/commands.md | fw/docs/reference/graph-file.md | fw/docs/en/reference/graph-file.md) echo pages ;;
     # What the docs' tests read (ctest label docs in fw/CMakeLists.txt)
     fw/docs/* | fw/examples/tutorial.yaml) echo docs ;;
     fw/editor/* | fw/viewer/* | fw/host/* | fw/shared/*) echo editor ;;
@@ -81,12 +83,12 @@ on_main() { [ "$EVENT" != pull_request ]; }
 cpp=false ctest="" arches='["amd64"]' deb=false editor=false examples=false
 if has all unknown code protocol tests fixtures; then
     cpp=true
-elif has docs; then
+elif has docs pages; then
     cpp=true ctest="-L docs"
 fi
 on_main && has all unknown code protocol tests && arches='["amd64","arm64"]'
 has all unknown code protocol && deb=true
-has all unknown editor fixtures protocol && editor=true
+has all unknown editor fixtures pages protocol && editor=true
 on_main && has all unknown code protocol examples && examples=true
 has all unknown && lint=true
 printf 'cpp=%s\nctest=%s\narches=%s\ndeb=%s\neditor=%s\nexamples=%s\nlint=%s\n' \

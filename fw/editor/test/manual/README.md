@@ -95,6 +95,9 @@ npm run manual
 9. **規則標示**（`21_rule_marks`、`10_cycle`）：出問題的 block、連線、埠變紅或變黃，徽章數字移上去看訊息；右上角按鈕列出全部，點一項會移到該位置並選取。
 10. **詳情**：點一個 block，右上角的 Details 列顯示它的名稱；點開後列出處理函式的 triggers、USES、EMITS。ROS 邊界 block 則是每個 topic 的名稱與 `stamp`、`reliability`、`depth`、`durability`，一項一列、名稱對齊，欄位不和它的名稱分開。
 11. **自動排版**：「Auto layout」後每個框一條橫帶，不重疊。
+12. **框的詳情**：點框的外框，詳情面板有 `workers`、各個時間、`on_crash` 與 Priority。改 `workers` 後文字跟著改，`Default` 把它拿掉，註解與對齊不變；Cmd+Z 復原。
+13. **block 的設定**：點一個 algorithm，改 `threads`；在 **Inputs** 展開 `input_timeout, max_wait`，填 `abc` 會被擋，填 `20ms` 寫進文字。group 裡的 block，`threads` 變灰並寫出原因。
+14. **參數表單**：點 `config://` 節點，面板列出檔案的欄位。改一個值，打開檔案看它已寫入、註解還在；超出範圍的值在輸入時就被擋。
 
 ## 連線高亮與欄內順序
 

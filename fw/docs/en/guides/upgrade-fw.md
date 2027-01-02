@@ -26,7 +26,7 @@ fw check graphs/<graph>.graph.yaml
 fw skill --update    # renews .claude/skills/fw/SKILL.md to point at the new version's documentation
 ```
 
-`build/`, `install/` and `log/` are removed so that no `.so` is left built with the old headers. A package still `mismatch` in `fw packages` is one installed under another prefix (`/opt/ros/humble`, say): it has to be rebuilt and packed again with the new fw.
+`build/`, `install/` and `log/` are removed so that no `.so` is left built with the old headers. The skill can also be renewed in fw editor: **Update the Claude Code Skill**, in the "…" menu of **fw Library**. A package still `mismatch` in `fw packages` is one installed under another prefix (`/opt/ros/humble`, say): it has to be rebuilt and packed again with the new fw.
 
 ## The dev container
 

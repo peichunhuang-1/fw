@@ -307,8 +307,8 @@ test("only blocks in two boxes count as crossing; a block's handlers come from t
     m,
   ).graph!;
   assert.equal(g.edges[0]!.crossesBoxes, false);
-  assert.equal(g.blocks[0]!.threads, 3);
-  assert.equal(g.blocks[1]!.threads, 5, "the graph's override");
+  assert.deepEqual([g.blocks[0]!.declared, g.blocks[0]!.written], [{ threads: "3" }, {}]);
+  assert.deepEqual(g.blocks[1]!.written, { threads: "5" }, "the graph's override");
   assert.equal(g.blocks[0]!.reentrant, true);
   assert.deepEqual(g.blocks[0]!.handlers[0]!.uses, [{ port: "b", optional: true }]);
 });

@@ -177,7 +177,7 @@ FW_REGISTER_ROS_SERVICE_IN(odom_reset_in, std_srvs::srv::Trigger, &reset_failed)
 3. 把 `odom_reset_in` 拖進 `drive`。它先問 service 名稱（回答 `/reset_odom`），再問 timeout（`1s`：灰字 `2s` 只是範例；外部的 ROS client 沒有可以依循的預設，所以這一題沒有預設值），最後在畫布上為 block 命名：`reset`。拉線 `reset.call` → `odom.reset`。
 4. 把 `odom_out` 拖到框外，選 **New box…**。它先問框的名稱（`io`；灰字只是範例），再問 topic（`/odom`，欄位裡已經填好），最後為 block 命名 `ros`。再把 `odom_tf` 拖進 `io`，命名為 `tf`。拉線 `odom.odom` → `ros.odom`、`odom.tf` → `tf.base`。
 5. 點選 `odom`，在它詳情的 **Startup taps (saved in graph file)** 下勾選 `pose` 的 **record**。
-6. 以文字開啟圖檔，在 `io` 加上 `workers: 1` 與 `priority: { nice: 10 }`。
+6. 點 `io` 框的外框。在詳情面板把 `workers` 設為 `1`，在 **Priority** 下把 `scheduling` 選為 `nice`，旁邊的值填 `10`：寫入 `workers: 1` 與 `priority: { nice: 10 }`。
 
 圖檔新增的部分：
 

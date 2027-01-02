@@ -4038,6 +4038,42 @@
       port: pose
       resource: null
     changes: "--- \n+++ \n@@ -10 +9,0 @@\n-      truth: { sim: { pose: truth/base_link }, targets: [sim] }\n@@ -14,2 +13 @@\n-taps:\n-  - { output: truth.pose, publish: true }\n+taps: []"
+- about: 'sim: the bindings of a block only in the world are its outputs: another is added, and one taken out goes with its lines and taps'
+  text: |
+    version: 1
+    ros_distro: humble
+    robots:
+      rover: { kind: rover, path: ../rover }
+    boxes:
+      main:
+        blocks:
+          cameras: { sim: { left: cam_left, right: cam_right }, targets: [sim] }   # the two eyes
+          slam: { algorithm: Slam }
+    edges:
+      - cameras.left -> slam.left
+      - cameras.right -> [slam.right, slam.again]   # the right eye
+    taps:
+      - { output: cameras.right, publish: true }
+      - { output: slam.pose, publish: true }
+  cases:
+  - ops:
+    - op: bind_sim
+      block: cameras
+      port: left_info
+      resource: cam_left/camera_info
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      cameras: { sim: { left: cam_left, right: cam_right }, targets: [sim] }   # the two eyes\n+      cameras: { sim: { left: cam_left, right: cam_right, left_info: cam_left/camera_info }, targets: [sim] }   # the two eyes"
+  - ops:
+    - op: bind_sim
+      block: cameras
+      port: right
+      resource: null
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      cameras: { sim: { left: cam_left, right: cam_right }, targets: [sim] }   # the two eyes\n+      cameras: { sim: { left: cam_left }, targets: [sim] }   # the two eyes\n@@ -12 +11,0 @@\n-  - cameras.right -> [slam.right, slam.again]   # the right eye\n@@ -14 +12,0 @@\n-  - { output: cameras.right, publish: true }"
+  - ops:
+    - op: bind_sim
+      block: cameras
+      port: front
+      resource: null
+    changes: ''
 - about: 'sim: binding a port writes the block''s sim:, unbinding takes it out, and sim: with the last'
   text: |
     version: 1
@@ -5168,7 +5204,7 @@
       - a
     subgraph: true
     changes: "--- \n+++ \n@@ -1,9 +1,3 @@\n-blocks: { a: { algorithm: x }, b: { algorithm: y } }\n-edges:\n-  - >-   # a's line\n-    a.o -> [b.i, b.j]\n-  - b.k -> a.in\n-taps:\n-  - output: >-   # a's tap\n-      a.o\n-    record: true\n+blocks: { b: { algorithm: y } }\n+edges: []\n+taps: []\n@@ -11,4 +5 @@\n-  inputs:\n-    cmd:\n-      to: >-   # a's port\n-        a.cmd\n+  inputs: {}"
-- about: 'the lines above an edge or a tap stay when it goes, and the dash when its first key does'
+- about: the lines above an edge or a tap stay when it goes, and the dash when its first key does
   text: |
     version: 1
     boxes:
@@ -5231,3 +5267,1385 @@
       nodes:
       - a
     changes: "--- \n+++ \n@@ -4,2 +4,2 @@\n-    blocks: { a: { algorithm: x }, b: { algorithm: y } }\n-edges:\n+    blocks: { b: { algorithm: y } }\n+edges: []\n@@ -7,4 +6,0 @@\n-  - qos: { depth: 4 }   # enough\n-    # the way\n-    from: a.o\n-    to: b.i\n@@ -15,3 +10,0 @@\n-  - qos: { depth: 4 }\n-    from: a.o\n-    to: b.j\n@@ -19,2 +12 @@\n-  - a.p -> b.k   # k\n-taps:\n+taps: []\n@@ -22,3 +13,0 @@\n-  - record: true\n-    output: a.o\n-    publish: true"
+- about: a block's settings of one value
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        workers: 4
+        blocks:
+          det:  { algorithm: d/Det, threads: 2 }   # two at once
+          cmp:
+            algorithm: fw/Compare
+            init: { when: true }
+            on_error: restart
+            restart_backoff: 1s
+            max_restarts: 3   # then degraded
+            # the end of cmp
+          plain: { algorithm: d/Det }
+          motor:
+            device: m/Motor
+            period: 10ms   # 100 Hz
+            watchdog: { cmd: 200ms }
+          fuse:
+            algorithm: f/Fuse
+            max_wait:
+              a: 100ms   # the camera
+              b: 50ms
+            input_timeout: { a: 1s, b: 2s }
+          odd: { algorithm: d/Det, threads: [2] }
+      one: { blocks: { x: { algorithm: d/Det } } }
+    edges: []
+  cases:
+  - ops:
+    - op: set_block
+      block: det
+      key: threads
+      value: '3'
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-      det:  { algorithm: d/Det, threads: 2 }   # two at once\n+      det:  { algorithm: d/Det, threads: 3 }   # two at once"
+  - ops:
+    - op: set_block
+      block: det
+      key: threads
+      value: null
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-      det:  { algorithm: d/Det, threads: 2 }   # two at once\n+      det:  { algorithm: d/Det }   # two at once"
+  - ops:
+    - op: set_block
+      block: det
+      key: threads
+      value: '2'
+    changes: ''
+  - ops:
+    - op: set_block
+      block: plain
+      key: threads
+      value: '2'
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-      plain: { algorithm: d/Det }\n+      plain: { algorithm: d/Det, threads: 2 }"
+  - ops:
+    - op: set_block
+      block: plain
+      key: threads
+      value: null
+    changes: ''
+  - ops:
+    - op: set_block
+      block: x
+      key: threads
+      value: '2'
+    changes: "--- \n+++ \n@@ -27 +27 @@\n-  one: { blocks: { x: { algorithm: d/Det } } }\n+  one: { blocks: { x: { algorithm: d/Det, threads: 2 } } }"
+  - ops:
+    - op: set_block
+      block: cmp
+      key: op
+      value: gt
+    changes: "--- \n+++ \n@@ -13,0 +14 @@\n+        op: gt"
+  - ops:
+    - op: set_block
+      block: cmp
+      key: max_restarts
+      value: '5'
+    changes: "--- \n+++ \n@@ -13 +13 @@\n-        max_restarts: 3   # then degraded\n+        max_restarts: 5   # then degraded"
+  - ops:
+    - op: set_block
+      block: cmp
+      key: max_restarts
+      value: null
+    changes: "--- \n+++ \n@@ -13 +12,0 @@\n-        max_restarts: 3   # then degraded"
+  - ops:
+    - op: set_block
+      block: cmp
+      key: restart_window
+      value: 30s
+    changes: "--- \n+++ \n@@ -13,0 +14 @@\n+        restart_window: 30s"
+  - ops:
+    - op: set_block
+      block: motor
+      key: period
+      value: 5ms
+    changes: "--- \n+++ \n@@ -18 +18 @@\n-        period: 10ms   # 100 Hz\n+        period: 5ms   # 100 Hz"
+  - ops:
+    - op: set_block
+      block: motor
+      key: period
+      value: null
+    changes: "--- \n+++ \n@@ -18 +17,0 @@\n-        period: 10ms   # 100 Hz"
+  - ops:
+    - op: set_block
+      block: motor
+      key: actuate
+      value: latest
+    changes: "--- \n+++ \n@@ -19,0 +20 @@\n+        actuate: latest"
+  - ops:
+    - op: set_block
+      block: motor
+      key: actuate
+      value: latest
+    - op: set_block
+      block: motor
+      key: actuate
+      value: null
+    changes: ''
+  - ops:
+    - op: set_block
+      block: det
+      key: on_error
+      value: restart
+    error: a block's setting of one value is threads, period, actuate, op, max_restarts or restart_window, not 'on_error'
+  - ops:
+    - op: set_block
+      block: det
+      key: queue
+      value: '3'
+    error: a block's setting of one value is threads, period, actuate, op, max_restarts or restart_window, not 'queue'
+  - ops:
+    - op: set_block
+      block: gone
+      key: threads
+      value: '2'
+    error: there is no block 'gone' in a box of this file
+  - ops:
+    - op: set_block
+      block: odd
+      key: threads
+      value: '2'
+    error: 'odd.threads is not a single value: change it in the text'
+  - ops:
+    - op: set_block
+      block: odd
+      key: threads
+      value: null
+    changes: "--- \n+++ \n@@ -26 +26 @@\n-      odd: { algorithm: d/Det, threads: [2] }\n+      odd: { algorithm: d/Det }"
+- about: a block's settings of one value
+  text: |
+    version: 1
+    blocks:
+      m: { device: m/Motor }
+      g:
+        algorithm: fw/Gate
+    edges: []
+  cases:
+  - ops:
+    - op: set_block
+      block: m
+      key: period
+      value: 5ms
+    subgraph: true
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  m: { device: m/Motor }\n+  m: { device: m/Motor, period: 5ms }"
+  - ops:
+    - op: set_block
+      block: m
+      key: actuate
+      value: latest
+    subgraph: true
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  m: { device: m/Motor }\n+  m: { device: m/Motor, actuate: latest }"
+  - ops:
+    - op: set_block
+      block: g
+      key: threads
+      value: '2'
+    subgraph: true
+    changes: "--- \n+++ \n@@ -5,0 +6 @@\n+    threads: 2"
+  - ops:
+    - op: set_input
+      block: m
+      port: cmd
+      key: watchdog
+      value: 200ms
+    subgraph: true
+    changes: "--- \n+++ \n@@ -3 +3 @@\n-  m: { device: m/Motor }\n+  m: { device: m/Motor, watchdog: { cmd: 200ms } }"
+  - ops:
+    - op: set_input
+      block: g
+      port: when
+      key: init
+      value: 'true'
+    subgraph: true
+    changes: "--- \n+++ \n@@ -5,0 +6,2 @@\n+    init:\n+      when: true"
+- about: an input's settings
+  text: |
+    version: 1
+    ros_distro: humble
+    boxes:
+      main:
+        workers: 4
+        blocks:
+          det:  { algorithm: d/Det, threads: 2 }   # two at once
+          cmp:
+            algorithm: fw/Compare
+            init: { when: true }
+            on_error: restart
+            restart_backoff: 1s
+            max_restarts: 3   # then degraded
+            # the end of cmp
+          plain: { algorithm: d/Det }
+          motor:
+            device: m/Motor
+            period: 10ms   # 100 Hz
+            watchdog: { cmd: 200ms }
+          fuse:
+            algorithm: f/Fuse
+            max_wait:
+              a: 100ms   # the camera
+              b: 50ms
+            input_timeout: { a: 1s, b: 2s }
+          odd: { algorithm: d/Det, threads: [2] }
+      one: { blocks: { x: { algorithm: d/Det } } }
+    edges: []
+  cases:
+  - ops:
+    - op: set_input
+      block: fuse
+      port: a
+      key: max_wait
+      value: 80ms
+    changes: "--- \n+++ \n@@ -23 +23 @@\n-          a: 100ms   # the camera\n+          a: 80ms   # the camera"
+  - ops:
+    - op: set_input
+      block: fuse
+      port: c
+      key: max_wait
+      value: 80ms
+    changes: "--- \n+++ \n@@ -24,0 +25 @@\n+          c: 80ms"
+  - ops:
+    - op: set_input
+      block: fuse
+      port: a
+      key: max_wait
+      value: null
+    changes: "--- \n+++ \n@@ -23 +22,0 @@\n-          a: 100ms   # the camera"
+  - ops:
+    - op: set_input
+      block: fuse
+      port: c
+      key: max_wait
+      value: null
+    changes: ''
+  - ops:
+    - op: set_input
+      block: fuse
+      port: b
+      key: input_timeout
+      value: null
+    changes: "--- \n+++ \n@@ -25 +25 @@\n-        input_timeout: { a: 1s, b: 2s }\n+        input_timeout: { a: 1s }"
+  - ops:
+    - op: set_input
+      block: fuse
+      port: c
+      key: input_timeout
+      value: 3s
+    changes: "--- \n+++ \n@@ -25 +25 @@\n-        input_timeout: { a: 1s, b: 2s }\n+        input_timeout: { a: 1s, b: 2s, c: 3s }"
+  - ops:
+    - op: set_input
+      block: fuse
+      port: a
+      key: input_timeout
+      value: null
+    - op: set_input
+      block: fuse
+      port: b
+      key: input_timeout
+      value: null
+    changes: "--- \n+++ \n@@ -25 +24,0 @@\n-        input_timeout: { a: 1s, b: 2s }"
+  - ops:
+    - op: set_input
+      block: det
+      port: image
+      key: input_timeout
+      value: 500ms
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-      det:  { algorithm: d/Det, threads: 2 }   # two at once\n+      det:  { algorithm: d/Det, threads: 2, input_timeout: { image: 500ms } }   # two at once"
+  - ops:
+    - op: set_input
+      block: det
+      port: image
+      key: max_wait
+      value: 0s
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-      det:  { algorithm: d/Det, threads: 2 }   # two at once\n+      det:  { algorithm: d/Det, threads: 2, max_wait: { image: 0s } }   # two at once"
+  - ops:
+    - op: set_input
+      block: motor
+      port: cmd
+      key: watchdog
+      value: 100ms
+    changes: "--- \n+++ \n@@ -19 +19 @@\n-        watchdog: { cmd: 200ms }\n+        watchdog: { cmd: 100ms }"
+  - ops:
+    - op: set_input
+      block: motor
+      port: cmd
+      key: watchdog
+      value: null
+    changes: "--- \n+++ \n@@ -19 +18,0 @@\n-        watchdog: { cmd: 200ms }"
+  - ops:
+    - op: set_input
+      block: motor
+      port: cmd2
+      key: watchdog
+      value: 1s
+    changes: "--- \n+++ \n@@ -19 +19 @@\n-        watchdog: { cmd: 200ms }\n+        watchdog: { cmd: 200ms, cmd2: 1s }"
+  - ops:
+    - op: set_input
+      block: cmp
+      port: when
+      key: init
+      value: 'false'
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-        init: { when: true }\n+        init: { when: false }"
+  - ops:
+    - op: set_input
+      block: cmp
+      port: when
+      key: init
+      value: null
+    changes: "--- \n+++ \n@@ -10 +9,0 @@\n-        init: { when: true }"
+  - ops:
+    - op: set_input
+      block: plain
+      port: when
+      key: init
+      value: 'true'
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-      plain: { algorithm: d/Det }\n+      plain: { algorithm: d/Det, init: { when: true } }"
+  - ops:
+    - op: set_input
+      block: det
+      port: image
+      key: queue
+      value: '3'
+    error: an input's setting is max_wait, input_timeout, watchdog or init, not 'queue'
+  - ops:
+    - op: set_input
+      block: gone
+      port: in
+      key: max_wait
+      value: 1s
+    error: there is no block 'gone' in a box of this file
+- about: a connection's link
+  text: |
+    version: 1
+    boxes:
+      a: { blocks: { cam: { driver: x }, x: { algorithm: y } } }
+      b: { blocks: { det: { algorithm: x }, log: { algorithm: x } } }
+    edges:
+      - cam.a -> det.in   # the front one
+      - cam.b -> [det.in2, log.in]
+      - { from: cam.c, to: det.in3, qos: { depth: 2 } }
+      - from: cam.d
+        to: [det.in4, log.in4]
+        link: ros   # seen by rviz
+        qos: { reliability: reliable, depth: 4 }
+      - from: det.out
+        to: out://det.jsonl
+        queue: 50   # a slow disk
+      - log.out -> out://log.jsonl
+      - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest } }
+  cases:
+  - ops:
+    - op: set_edge_link
+      from: cam.a
+      to: det.in
+      link: ros
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  - cam.a -> det.in   # the front one\n+  - { from: cam.a, to: det.in, link: ros }   # the front one"
+  - ops:
+    - op: set_edge_link
+      from: cam.a
+      to: det.in
+      link: null
+    changes: ''
+  - ops:
+    - op: set_edge_link
+      from: cam.b
+      to: log.in
+      link: shm
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-  - cam.b -> [det.in2, log.in]\n+  - cam.b -> [det.in2]\n@@ -17,0 +18 @@\n+  - { from: cam.b, to: log.in, link: shm }"
+  - ops:
+    - op: set_edge_link
+      from: cam.b
+      to: log.in
+      link: null
+    changes: ''
+  - ops:
+    - op: set_edge_link
+      from: cam.c
+      to: det.in3
+      link: ros
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-  - { from: cam.c, to: det.in3, qos: { depth: 2 } }\n+  - { from: cam.c, to: det.in3, qos: { depth: 2 }, link: ros }"
+  - ops:
+    - op: set_edge_link
+      from: cam.d
+      to: det.in4
+      link: shm
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-    to: [det.in4, log.in4]\n+    to: [log.in4]\n@@ -17,0 +18 @@\n+  - { from: cam.d, to: det.in4, qos: { reliability: reliable, depth: 4 }, link: shm }"
+  - ops:
+    - op: set_edge_link
+      from: cam.d
+      to: log.in4
+      link: null
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-    to: [det.in4, log.in4]\n+    to: [det.in4]\n@@ -17,0 +18 @@\n+  - { from: cam.d, to: log.in4, qos: { reliability: reliable, depth: 4 } }"
+  - ops:
+    - op: set_edge_link
+      from: cam.c
+      to: det.in3
+      link: ros
+    - op: set_edge_link
+      from: cam.c
+      to: det.in3
+      link: null
+    changes: ''
+  - ops:
+    - op: set_edge_link
+      from: cam.a
+      to: det.in
+      link: tcp
+    error: a connection's link is shm or ros, not 'tcp'
+  - ops:
+    - op: set_edge_link
+      from: cam.a
+      to: log.in
+      link: ros
+    error: there is no edge cam.a -> log.in in this file
+- about: the queue of a connection into a URI
+  text: |
+    version: 1
+    boxes:
+      a: { blocks: { cam: { driver: x }, x: { algorithm: y } } }
+      b: { blocks: { det: { algorithm: x }, log: { algorithm: x } } }
+    edges:
+      - cam.a -> det.in   # the front one
+      - cam.b -> [det.in2, log.in]
+      - { from: cam.c, to: det.in3, qos: { depth: 2 } }
+      - from: cam.d
+        to: [det.in4, log.in4]
+        link: ros   # seen by rviz
+        qos: { reliability: reliable, depth: 4 }
+      - from: det.out
+        to: out://det.jsonl
+        queue: 50   # a slow disk
+      - log.out -> out://log.jsonl
+      - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest } }
+  cases:
+  - ops:
+    - op: set_edge_queue
+      from: det.out
+      to: out://det.jsonl
+      depth: 10
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-    queue: 50   # a slow disk\n+    queue: 10   # a slow disk"
+  - ops:
+    - op: set_edge_queue
+      from: det.out
+      to: out://det.jsonl
+      depth: 10
+      policy: drop_newest
+    changes: "--- \n+++ \n@@ -15 +15 @@\n-    queue: 50   # a slow disk\n+    queue: { depth: 10, policy: drop_newest }   # a slow disk"
+  - ops:
+    - op: set_edge_queue
+      from: det.out
+      to: out://det.jsonl
+      depth: null
+    changes: "--- \n+++ \n@@ -15 +14,0 @@\n-    queue: 50   # a slow disk"
+  - ops:
+    - op: set_edge_queue
+      from: det.out
+      to: out://det.jsonl
+    changes: "--- \n+++ \n@@ -15 +14,0 @@\n-    queue: 50   # a slow disk"
+  - ops:
+    - op: set_edge_queue
+      from: log.out
+      to: out://log.jsonl
+      depth: 10
+    changes: "--- \n+++ \n@@ -16 +16 @@\n-  - log.out -> out://log.jsonl\n+  - { from: log.out, to: out://log.jsonl, queue: 10 }"
+  - ops:
+    - op: set_edge_queue
+      from: log.out
+      to: out://log.jsonl
+      depth: 10
+      policy: drop_oldest
+    changes: "--- \n+++ \n@@ -16 +16 @@\n-  - log.out -> out://log.jsonl\n+  - { from: log.out, to: out://log.jsonl, queue: { depth: 10, policy: drop_oldest } }"
+  - ops:
+    - op: set_edge_queue
+      from: log.out
+      to: out://log.jsonl
+      depth: null
+    changes: ''
+  - ops:
+    - op: set_edge_queue
+      from: log.x
+      to: out://x.jsonl
+      depth: 16
+    changes: "--- \n+++ \n@@ -17 +17 @@\n-  - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest } }\n+  - { from: log.x, to: out://x.jsonl, queue: { depth: 16, policy: drop_newest } }"
+  - ops:
+    - op: set_edge_queue
+      from: log.x
+      to: out://x.jsonl
+      depth: 16
+      policy: null
+    changes: "--- \n+++ \n@@ -17 +17 @@\n-  - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest } }\n+  - { from: log.x, to: out://x.jsonl, queue: 16 }"
+  - ops:
+    - op: set_edge_queue
+      from: cam.d
+      to: log.in4
+      depth: 3
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-    to: [det.in4, log.in4]\n+    to: [det.in4]\n@@ -17,0 +18 @@\n+  - { from: cam.d, to: log.in4, qos: { reliability: reliable, depth: 4 }, link: ros, queue: 3 }"
+  - ops:
+    - op: set_edge_queue
+      from: det.out
+      to: out://det.jsonl
+      depth: 1.5
+    error: 'set_edge_queue: ''depth'' is a whole number'
+  - ops:
+    - op: set_edge_queue
+      from: det.out
+      to: out://no.jsonl
+      depth: 1
+    error: there is no edge det.out -> out://no.jsonl in this file
+- about: a connection keeps its link and queue
+  text: |
+    version: 1
+    boxes:
+      a: { blocks: { cam: { driver: x }, x: { algorithm: y } } }
+      b: { blocks: { det: { algorithm: x }, log: { algorithm: x } } }
+    edges:
+      - cam.a -> det.in   # the front one
+      - cam.b -> [det.in2, log.in]
+      - { from: cam.c, to: det.in3, qos: { depth: 2 } }
+      - from: cam.d
+        to: [det.in4, log.in4]
+        link: ros   # seen by rviz
+        qos: { reliability: reliable, depth: 4 }
+      - from: det.out
+        to: out://det.jsonl
+        queue: 50   # a slow disk
+      - log.out -> out://log.jsonl
+      - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest } }
+  cases:
+  - ops:
+    - op: set_edge_qos
+      from: cam.d
+      to: det.in4
+      depth: 8
+    changes: "--- \n+++ \n@@ -10 +10 @@\n-    to: [det.in4, log.in4]\n+    to: [log.in4]\n@@ -17,0 +18 @@\n+  - { from: cam.d, to: det.in4, qos: { reliability: reliable, depth: 8 }, link: ros }"
+  - ops:
+    - op: set_edge_qos
+      from: log.x
+      to: out://x.jsonl
+      depth: 8
+    changes: "--- \n+++ \n@@ -17 +17 @@\n-  - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest } }\n+  - { from: log.x, to: out://x.jsonl, queue: { depth: 8, policy: drop_newest }, qos: { depth: 8 } }"
+- about: a box that crashes
+  text: |
+    version: 1
+    boxes:
+      plain:
+        blocks: {}
+      flow: { blocks: {}, priority: { nice: 5 } }   # on one line
+      one: { blocks: {}, priority: { realtime: 80, cpus: [2] } }
+      rt:
+        on_crash: restart
+        restart_backoff: 1s   # the driver needs it
+        max_restarts: 5
+        restart_window: 60s
+        priority:
+          realtime: 50   # above the camera
+          cpus: [2, 3]
+          lock_memory: true
+        blocks: {}
+      odd: { blocks: {}, priority: high }
+  cases:
+  - ops:
+    - op: set_on_crash
+      box: plain
+      value: restart
+      backoff: 1s
+    changes: "--- \n+++ \n@@ -4,0 +5,2 @@\n+    on_crash: restart\n+    restart_backoff: 1s"
+  - ops:
+    - op: set_on_crash
+      box: plain
+      value: report
+    changes: ''
+  - ops:
+    - op: set_on_crash
+      box: plain
+      value: restart
+    error: 'on_crash: restart needs restart_backoff (how long to wait before each restart)'
+  - ops:
+    - op: set_on_crash
+      box: flow
+      value: restart
+      backoff: 500ms
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  flow: { blocks: {}, priority: { nice: 5 } }   # on one line\n+  flow: { blocks: {}, priority: { nice: 5 }, on_crash: restart, restart_backoff: 500ms }   # on one line"
+  - ops:
+    - op: set_on_crash
+      box: rt
+      value: restart
+      backoff: 2s
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-    restart_backoff: 1s   # the driver needs it\n+    restart_backoff: 2s   # the driver needs it"
+  - ops:
+    - op: set_on_crash
+      box: rt
+      value: report
+    changes: "--- \n+++ \n@@ -8,4 +7,0 @@\n-    on_crash: restart\n-    restart_backoff: 1s   # the driver needs it\n-    max_restarts: 5\n-    restart_window: 60s"
+  - ops:
+    - op: set_on_crash
+      box: rt
+      value: stop
+    error: 'on_crash: is report or restart, not ''stop'''
+  - ops:
+    - op: set_on_crash
+      box: gone
+      value: report
+    error: there is no box 'gone' written as a map in this file
+- about: the priority of a box
+  text: |
+    version: 1
+    boxes:
+      plain:
+        blocks: {}
+      flow: { blocks: {}, priority: { nice: 5 } }   # on one line
+      one: { blocks: {}, priority: { realtime: 80, cpus: [2] } }
+      rt:
+        on_crash: restart
+        restart_backoff: 1s   # the driver needs it
+        max_restarts: 5
+        restart_window: 60s
+        priority:
+          realtime: 50   # above the camera
+          cpus: [2, 3]
+          lock_memory: true
+        blocks: {}
+      odd: { blocks: {}, priority: high }
+  cases:
+  - ops:
+    - op: set_priority
+      box: plain
+      nice: 5
+    changes: "--- \n+++ \n@@ -4,0 +5,2 @@\n+    priority:\n+      nice: 5"
+  - ops:
+    - op: set_priority
+      box: plain
+      realtime: 50
+    changes: "--- \n+++ \n@@ -4,0 +5,2 @@\n+    priority:\n+      realtime: 50"
+  - ops:
+    - op: set_priority
+      box: plain
+      cpus:
+      - '2'
+      - '3'
+    changes: "--- \n+++ \n@@ -4,0 +5,2 @@\n+    priority:\n+      cpus: [2, 3]"
+  - ops:
+    - op: set_priority
+      box: plain
+      lock_memory: true
+    changes: "--- \n+++ \n@@ -4,0 +5,2 @@\n+    priority:\n+      lock_memory: true"
+  - ops:
+    - op: set_priority
+      box: plain
+      lock_memory: false
+    changes: ''
+  - ops:
+    - op: set_priority
+      box: plain
+      nice: null
+    changes: ''
+  - ops:
+    - op: set_priority
+      box: plain
+      realtime: 80
+      cpus:
+      - '1'
+      lock_memory: true
+    changes: "--- \n+++ \n@@ -4,0 +5,4 @@\n+    priority:\n+      realtime: 80\n+      cpus: [1]\n+      lock_memory: true"
+  - ops:
+    - op: set_priority
+      box: flow
+      nice: -5
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  flow: { blocks: {}, priority: { nice: 5 } }   # on one line\n+  flow: { blocks: {}, priority: { nice: -5 } }   # on one line"
+  - ops:
+    - op: set_priority
+      box: flow
+      nice: null
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  flow: { blocks: {}, priority: { nice: 5 } }   # on one line\n+  flow: { blocks: {} }   # on one line"
+  - ops:
+    - op: set_priority
+      box: flow
+      realtime: 10
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  flow: { blocks: {}, priority: { nice: 5 } }   # on one line\n+  flow: { blocks: {}, priority: { realtime: 10 } }   # on one line"
+  - ops:
+    - op: set_priority
+      box: flow
+      cpus:
+      - '0'
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  flow: { blocks: {}, priority: { nice: 5 } }   # on one line\n+  flow: { blocks: {}, priority: { nice: 5, cpus: [0] } }   # on one line"
+  - ops:
+    - op: set_priority
+      box: one
+      realtime: null
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  one: { blocks: {}, priority: { realtime: 80, cpus: [2] } }\n+  one: { blocks: {}, priority: { cpus: [2] } }"
+  - ops:
+    - op: set_priority
+      box: one
+      cpus: []
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  one: { blocks: {}, priority: { realtime: 80, cpus: [2] } }\n+  one: { blocks: {}, priority: { realtime: 80 } }"
+  - ops:
+    - op: set_priority
+      box: one
+      nice: 3
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  one: { blocks: {}, priority: { realtime: 80, cpus: [2] } }\n+  one: { blocks: {}, priority: { cpus: [2], nice: 3 } }"
+  - ops:
+    - op: set_priority
+      box: one
+      realtime: null
+      cpus: []
+    changes: "--- \n+++ \n@@ -6 +6 @@\n-  one: { blocks: {}, priority: { realtime: 80, cpus: [2] } }\n+  one: { blocks: {} }"
+  - ops:
+    - op: set_priority
+      box: rt
+      realtime: 60
+    changes: "--- \n+++ \n@@ -13 +13 @@\n-      realtime: 50   # above the camera\n+      realtime: 60   # above the camera"
+  - ops:
+    - op: set_priority
+      box: rt
+      nice: 1
+    changes: "--- \n+++ \n@@ -13 +12,0 @@\n-      realtime: 50   # above the camera\n@@ -15,0 +15 @@\n+      nice: 1"
+  - ops:
+    - op: set_priority
+      box: rt
+      cpus:
+      - '4'
+    changes: "--- \n+++ \n@@ -14 +14 @@\n-      cpus: [2, 3]\n+      cpus: [4]"
+  - ops:
+    - op: set_priority
+      box: rt
+      cpus: []
+    changes: "--- \n+++ \n@@ -14 +13,0 @@\n-      cpus: [2, 3]"
+  - ops:
+    - op: set_priority
+      box: rt
+      lock_memory: false
+    changes: "--- \n+++ \n@@ -15 +14,0 @@\n-      lock_memory: true"
+  - ops:
+    - op: set_priority
+      box: rt
+      realtime: null
+      cpus: []
+      lock_memory: false
+    changes: "--- \n+++ \n@@ -12,4 +11,0 @@\n-    priority:\n-      realtime: 50   # above the camera\n-      cpus: [2, 3]\n-      lock_memory: true"
+  - ops:
+    - op: set_priority
+      box: plain
+      nice: 1
+      realtime: 2
+    error: a box has nice or realtime, not both
+  - ops:
+    - op: set_priority
+      box: plain
+      cpus:
+      - a
+    error: cpus are CPU numbers, 0 or more, not 'a'
+  - ops:
+    - op: set_priority
+      box: plain
+      cpus:
+      - '-1'
+    error: cpus are CPU numbers, 0 or more, not '-1'
+  - ops:
+    - op: set_priority
+      box: gone
+      nice: 1
+    error: there is no box 'gone' written as a map in this file
+  - ops:
+    - op: set_priority
+      box: odd
+      nice: 1
+    error: 'odd.priority is not a map: change it in the text'
+  - ops:
+    - op: set_box
+      box: odd
+      key: priority
+      value: null
+    changes: "--- \n+++ \n@@ -17 +17 @@\n-  odd: { blocks: {}, priority: high }\n+  odd: { blocks: {} }"
+- about: how often a tap is sampled, or writes its whole state
+  text: |
+    version: 1
+    boxes: { m: { blocks: { a: { algorithm: x } }, resources: { map: { type: x/Map } } } }
+    taps:
+      - { resource: map, key: odom, period: 100ms, publish: true }   # the map
+      - trace: brain
+        record: true
+      - { trace: other, checkpoint: 1s, record: true }
+      - { output: a.out, record: true }
+  cases:
+  - ops:
+    - op: set_tap_option
+      kind: resource
+      ref: map
+      key: period
+      value: 50ms
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-  - { resource: map, key: odom, period: 100ms, publish: true }   # the map\n+  - { resource: map, key: odom, period: 50ms, publish: true }   # the map"
+  - ops:
+    - op: set_tap_option
+      kind: resource
+      ref: map
+      key: period
+      value: null
+    error: 'a resource''s tap needs its period: how often it is sampled'
+  - ops:
+    - op: set_tap_option
+      kind: trace
+      ref: brain
+      key: checkpoint
+      value: 5s
+    changes: "--- \n+++ \n@@ -6,0 +7 @@\n+    checkpoint: 5s"
+  - ops:
+    - op: set_tap_option
+      kind: trace
+      ref: brain
+      key: checkpoint
+      value: null
+    changes: ''
+  - ops:
+    - op: set_tap_option
+      kind: trace
+      ref: other
+      key: checkpoint
+      value: 5s
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-  - { trace: other, checkpoint: 1s, record: true }\n+  - { trace: other, checkpoint: 5s, record: true }"
+  - ops:
+    - op: set_tap_option
+      kind: trace
+      ref: other
+      key: checkpoint
+      value: null
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-  - { trace: other, checkpoint: 1s, record: true }\n+  - { trace: other, record: true }"
+  - ops:
+    - op: set_tap_option
+      kind: output
+      ref: a.out
+      key: period
+      value: 1s
+    error: period is of a resource's tap, not of an output's
+  - ops:
+    - op: set_tap_option
+      kind: trace
+      ref: brain
+      key: period
+      value: 1s
+    error: period is of a resource's tap, not of a trace's
+  - ops:
+    - op: set_tap_option
+      kind: resource
+      ref: map
+      key: checkpoint
+      value: 1s
+    error: checkpoint is of a trace's tap, not of a resource's
+  - ops:
+    - op: set_tap_option
+      kind: resource
+      ref: 'no'
+      key: period
+      value: 1s
+    error: there is no tap of the resource 'no' in this file
+  - ops:
+    - op: set_tap_option
+      kind: resource
+      ref: map
+      key: record
+      value: 'true'
+    error: a tap's option is period or checkpoint, not 'record'
+- about: the cores a graph is for
+  text: |
+    version: 1
+    ros_distro: humble
+    use_sim_time: true   # from /clock
+    boxes:
+      m:
+        blocks:
+          a: { algorithm: x }
+          base: { device: d/Base, robot: rover }
+          arm: { device: d/Arm, robot: other }
+    groups:
+      loop: { period: 2ms, blocks: [a, base] }   # 500 Hz
+      slow:
+        period: 20ms
+        blocks: [arm]
+    robots:
+      rover: { path: robots/rover }   # ours
+    edges:
+      - base.cmd -> robot://rover/wheels   # to the wheels
+      - robot://rover/imu -> a.in
+      - { from: robot://rover/scan, to: [a.scan, arm.scan] }
+      - { from: base.x, to: "robot://rover/arm" }
+      - base.y -> [robot://rover/y, robot://rover2/y]
+      - from: base.z
+        to: [robot://rover/z, robot://rover/w]   # both
+      - from: base.z
+        to: [robot://rover/z, robot://rover/w]   # both
+  cases:
+  - ops:
+    - op: set_graph
+      key: cores
+      value: '4'
+    changes: "--- \n+++ \n@@ -3,0 +4 @@\n+cores: 4"
+  - ops:
+    - op: set_graph
+      key: cores
+      value: null
+    changes: ''
+  - ops:
+    - op: set_graph
+      key: cores
+      value: x
+    error: 'cores: is a whole number, 1 or more'
+  - ops:
+    - op: set_graph
+      key: cores
+      value: '1.5'
+    error: 'cores: is a whole number, 1 or more'
+  - ops:
+    - op: set_graph
+      key: version
+      value: '2'
+    error: a setting of the graph itself is mode, cores or ros_distro, not 'version'
+- about: the cores a graph is for
+  text: |
+    version: 1
+    ros_distro: humble
+    mode: job   # ends by itself
+    cores: 8   # the robot's
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: cores
+      value: '4'
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-cores: 8   # the robot's\n+cores: 4   # the robot's"
+  - ops:
+    - op: set_graph
+      key: cores
+      value: null
+    changes: "--- \n+++ \n@@ -4 +3,0 @@\n-cores: 8   # the robot's"
+  - ops:
+    - op: set_graph
+      key: cores
+      value: '8'
+    changes: ''
+  - ops:
+    - op: set_graph
+      key: mode
+      value: null
+    changes: "--- \n+++ \n@@ -3 +2,0 @@\n-mode: job   # ends by itself"
+- about: the cores a graph is for
+  text: |
+    version: 1
+    mode: job   # ends
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: cores
+      value: '4'
+    changes: "--- \n+++ \n@@ -2,0 +3 @@\n+cores: 4"
+- about: a group's name
+  text: |
+    version: 1
+    ros_distro: humble
+    use_sim_time: true   # from /clock
+    boxes:
+      m:
+        blocks:
+          a: { algorithm: x }
+          base: { device: d/Base, robot: rover }
+          arm: { device: d/Arm, robot: other }
+    groups:
+      loop: { period: 2ms, blocks: [a, base] }   # 500 Hz
+      slow:
+        period: 20ms
+        blocks: [arm]
+    robots:
+      rover: { path: robots/rover }   # ours
+    edges:
+      - base.cmd -> robot://rover/wheels   # to the wheels
+      - robot://rover/imu -> a.in
+      - { from: robot://rover/scan, to: [a.scan, arm.scan] }
+      - { from: base.x, to: "robot://rover/arm" }
+      - base.y -> [robot://rover/y, robot://rover2/y]
+      - from: base.z
+        to: [robot://rover/z, robot://rover/w]   # both
+      - from: base.z
+        to: [robot://rover/z, robot://rover/w]   # both
+  cases:
+  - ops:
+    - op: rename_group
+      from: loop
+      to: fast
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-  loop: { period: 2ms, blocks: [a, base] }   # 500 Hz\n+  fast: { period: 2ms, blocks: [a, base] }   # 500 Hz"
+  - ops:
+    - op: rename_group
+      from: slow
+      to: slow
+    changes: ''
+  - ops:
+    - op: rename_group
+      from: slow
+      to: loop
+    error: there is a group 'loop' already
+  - ops:
+    - op: rename_group
+      from: slow
+      to: 1x
+    error: '''1x'' cannot be a group''s name: letters, digits and _, starting with a letter'
+  - ops:
+    - op: rename_group
+      from: 'no'
+      to: x
+    error: there is no group 'no' written as a map in this file
+- about: the robot's name
+  text: |
+    version: 1
+    ros_distro: humble
+    use_sim_time: true   # from /clock
+    boxes:
+      m:
+        blocks:
+          a: { algorithm: x }
+          base: { device: d/Base, robot: rover }
+          arm: { device: d/Arm, robot: other }
+    groups:
+      loop: { period: 2ms, blocks: [a, base] }   # 500 Hz
+      slow:
+        period: 20ms
+        blocks: [arm]
+    robots:
+      rover: { path: robots/rover }   # ours
+    edges:
+      - base.cmd -> robot://rover/wheels   # to the wheels
+      - robot://rover/imu -> a.in
+      - { from: robot://rover/scan, to: [a.scan, arm.scan] }
+      - { from: base.x, to: "robot://rover/arm" }
+      - base.y -> [robot://rover/y, robot://rover2/y]
+      - from: base.z
+        to: [robot://rover/z, robot://rover/w]   # both
+      - from: base.z
+        to: [robot://rover/z, robot://rover/w]   # both
+  cases:
+  - ops:
+    - op: rename_robot
+      name: mini
+    changes: "--- \n+++ \n@@ -8 +8 @@\n-      base: { device: d/Base, robot: rover }\n+      base: { device: d/Base, robot: mini }\n@@ -16 +16 @@\n-  rover: { path: robots/rover }   # ours\n+  mini: { path: robots/rover }   # ours\n@@ -18,5 +18,5 @@\n-  - base.cmd -> robot://rover/wheels   # to the wheels\n-  - robot://rover/imu -> a.in\n-  - { from: robot://rover/scan, to: [a.scan, arm.scan] }\n-  - { from: base.x, to: \"robot://rover/arm\" }\n-  - base.y -> [robot://rover/y, robot://rover2/y]\n+  - base.cmd -> robot://mini/wheels   # to the wheels\n+  - robot://mini/imu -> a.in\n+  - { from: robot://mini/scan, to: [a.scan, arm.scan] }\n+  - { from: base.x, to: \"robot://mini/arm\" }\n+  - base.y -> [robot://mini/y, robot://rover2/y]\n@@ -24 +24 @@\n-    to: [robot://rover/z, robot://rover/w]   # both\n+    to: [robot://mini/z, robot://mini/w]   # both\n@@ -26 +26 @@\n-    to: [robot://rover/z, robot://rover/w]   # both\n+    to: [robot://mini/z, robot://mini/w]   # both"
+  - ops:
+    - op: rename_robot
+      name: rover
+    changes: ''
+  - ops:
+    - op: rename_robot
+      name: Mini
+    error: '''Mini'' cannot be a robot''s name: a-z, 0-9 and _'
+  - ops:
+    - op: rename_robot
+      name: ''
+    error: ''''' cannot be a robot''s name: a-z, 0-9 and _'
+- about: the robot's name
+  text: |
+    version: 1
+    ros_distro: humble
+    mode: job   # ends by itself
+    cores: 8   # the robot's
+    boxes: {}
+  cases:
+  - ops:
+    - op: rename_robot
+      name: mini
+    error: 'the graph has no robot yet: Add robot… first'
+- about: what a sub-graph file says it does
+  text: |
+    version: 1
+    description: Finds people   # for the library
+    blocks:
+      det: { algorithm: d/Det }
+      cam: { driver: c/Cam }
+    ports:
+      inputs: { image: { to: det.in } }   # one image
+      outputs:
+        found: { from: det.out }
+      sim:
+        world: { bind: cam.image }   # the sensor
+    edges: []
+  cases:
+  - ops:
+    - op: set_description
+      value: Finds people and dogs
+    subgraph: true
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-description: Finds people   # for the library\n+description: Finds people and dogs   # for the library"
+  - ops:
+    - op: set_description
+      value: 'Two: a # b'
+    subgraph: true
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-description: Finds people   # for the library\n+description: \"Two: a # b\"   # for the library"
+  - ops:
+    - op: set_description
+      value: '  '
+    subgraph: true
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-description: Finds people   # for the library"
+  - ops:
+    - op: set_description
+      value: null
+    subgraph: true
+    changes: "--- \n+++ \n@@ -2 +1,0 @@\n-description: Finds people   # for the library"
+  - ops:
+    - op: set_description
+      value: Finds people
+    subgraph: true
+    changes: ''
+- about: what a sub-graph file says it does
+  text: |
+    version: 1
+    blocks:
+      cam: { driver: c/Cam, sim: { bind: { image: x } } }
+    edges: []
+  cases:
+  - ops:
+    - op: set_description
+      value: A camera
+    subgraph: true
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+description: A camera"
+  - ops:
+    - op: set_description
+      value: null
+    subgraph: true
+    changes: ''
+- about: what a sub-graph file says it does
+  text: |
+    version: 1
+    description:
+      text: no
+    blocks: {}
+  cases:
+  - ops:
+    - op: set_description
+      value: A camera
+    subgraph: true
+    changes: "--- \n+++ \n@@ -2,2 +2 @@\n-description:\n-  text: no\n+description: A camera"
+- about: a port's name
+  text: |
+    version: 1
+    description: Finds people   # for the library
+    blocks:
+      det: { algorithm: d/Det }
+      cam: { driver: c/Cam }
+    ports:
+      inputs: { image: { to: det.in } }   # one image
+      outputs:
+        found: { from: det.out }
+      sim:
+        world: { bind: cam.image }   # the sensor
+    edges: []
+  cases:
+  - ops:
+    - op: rename_port
+      from: image
+      to: picture
+    subgraph: true
+    changes: "--- \n+++ \n@@ -7 +7 @@\n-  inputs: { image: { to: det.in } }   # one image\n+  inputs: { picture: { to: det.in } }   # one image"
+  - ops:
+    - op: rename_port
+      from: found
+      to: people
+    subgraph: true
+    changes: "--- \n+++ \n@@ -9 +9 @@\n-    found: { from: det.out }\n+    people: { from: det.out }"
+  - ops:
+    - op: rename_port
+      from: world
+      to: lens
+    subgraph: true
+    changes: "--- \n+++ \n@@ -11 +11 @@\n-    world: { bind: cam.image }   # the sensor\n+    lens: { bind: cam.image }   # the sensor"
+  - ops:
+    - op: rename_port
+      from: image
+      to: image
+    subgraph: true
+    changes: ''
+  - ops:
+    - op: rename_port
+      from: image
+      to: world
+    subgraph: true
+    error: the sub-graph has a port 'world' already (sim)
+  - ops:
+    - op: rename_port
+      from: image
+      to: a b
+    subgraph: true
+    error: '''a b'' cannot be a port''s name: letters, digits and _, not starting with a digit'
+  - ops:
+    - op: rename_port
+      from: 'no'
+      to: x
+    subgraph: true
+    error: the sub-graph has no port 'no'
+- about: a port bound to the world
+  text: |
+    version: 1
+    description: Finds people   # for the library
+    blocks:
+      det: { algorithm: d/Det }
+      cam: { driver: c/Cam }
+    ports:
+      inputs: { image: { to: det.in } }   # one image
+      outputs:
+        found: { from: det.out }
+      sim:
+        world: { bind: cam.image }   # the sensor
+    edges: []
+  cases:
+  - ops:
+    - op: add_port
+      side: sim
+      name: world2
+      end: cam.image
+    subgraph: true
+    changes: "--- \n+++ \n@@ -11,0 +12 @@\n+    world2: { bind: cam.image }"
+  - ops:
+    - op: add_port
+      side: sim
+      name: world
+      end: cam.image
+    subgraph: true
+    error: the sub-graph has a port 'world' already (sim)
+  - ops:
+    - op: add_port
+      side: inputs
+      name: world
+      end: det.x
+    subgraph: true
+    error: the sub-graph has a port 'world' already (sim)
+  - ops:
+    - op: remove
+      nodes:
+      - cam
+    subgraph: true
+    changes: "--- \n+++ \n@@ -5 +4,0 @@\n-  cam: { driver: c/Cam }\n@@ -10,2 +9 @@\n-  sim:\n-    world: { bind: cam.image }   # the sensor\n+  sim: {}"
+  - ops:
+    - op: rename
+      from: cam
+      to: lens
+    subgraph: true
+    changes: "--- \n+++ \n@@ -5 +5 @@\n-  cam: { driver: c/Cam }\n+  lens: { driver: c/Cam }\n@@ -11 +11 @@\n-    world: { bind: cam.image }   # the sensor\n+    world: { bind: lens.image }   # the sensor"
+- about: a port bound to the world
+  text: |
+    version: 1
+    blocks:
+      cam: { driver: c/Cam, sim: { bind: { image: x } } }
+    edges: []
+  cases:
+  - ops:
+    - op: add_port
+      side: sim
+      name: world
+      end: cam.image
+    subgraph: true
+    changes: "--- \n+++ \n@@ -4,0 +5,3 @@\n+ports:\n+  sim:\n+    world: { bind: cam.image }"
+- about: the distribution a graph is for
+  text: |
+    version: 1
+    ros_distro: humble   # the robot's
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: ros_distro
+      value: jazzy
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-ros_distro: humble   # the robot's\n+ros_distro: jazzy   # the robot's"
+  - ops:
+    - op: set_graph
+      key: ros_distro
+      value: humble
+    changes: ''
+  - ops:
+    - op: set_graph
+      key: ros_distro
+      value: null
+    error: 'a graph needs its ros_distro: the ROS distribution it is for'
+- about: the distribution a graph is for
+  text: |
+    version: 1
+    boxes: {}
+  cases:
+  - ops:
+    - op: set_graph
+      key: ros_distro
+      value: jazzy
+    changes: "--- \n+++ \n@@ -1,0 +2 @@\n+ros_distro: jazzy"
+- about: 'lists on one line: some of their items go and others change'
+  text: |
+    version: 1
+    boxes: { m: { blocks: { a: { driver: x }, b: { algorithm: y }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }
+    groups: { g: { period: 1ms, blocks: [a, b] }, h: { period: 1ms, blocks: [c] } }
+    edges: [a.o -> b.i, "a.o -> [b.j, c.i]", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]
+    taps: [{ output: b.o, record: true }, { output: a.o, record: true }]
+  cases:
+  - ops:
+    - op: remove
+      nodes:
+      - b
+    changes: "--- \n+++ \n@@ -2,4 +2,4 @@\n-boxes: { m: { blocks: { a: { driver: x }, b: { algorithm: y }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }\n-groups: { g: { period: 1ms, blocks: [a, b] }, h: { period: 1ms, blocks: [c] } }\n-edges: [a.o -> b.i, \"a.o -> [b.j, c.i]\", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]\n-taps: [{ output: b.o, record: true }, { output: a.o, record: true }]\n+boxes: { m: { blocks: { a: { driver: x }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }\n+groups: { g: { period: 1ms, blocks: [a] }, h: { period: 1ms, blocks: [c] } }\n+edges: [\"a.o -> [c.i]\", { from: a.p, to: [c.k], qos: { depth: 1 } }]\n+taps: [{ output: a.o, record: true }]"
+  - ops:
+    - op: remove
+      nodes:
+      - c
+    changes: "--- \n+++ \n@@ -2,3 +2,3 @@\n-boxes: { m: { blocks: { a: { driver: x }, b: { algorithm: y }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }\n-groups: { g: { period: 1ms, blocks: [a, b] }, h: { period: 1ms, blocks: [c] } }\n-edges: [a.o -> b.i, \"a.o -> [b.j, c.i]\", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]\n+boxes: { m: { blocks: { a: { driver: x }, b: { algorithm: y } } }, n: { blocks: { d: { driver: x } } } }\n+groups: { g: { period: 1ms, blocks: [a, b] } }\n+edges: [a.o -> b.i, \"a.o -> [b.j]\", { from: a.p, to: [b.k], qos: { depth: 1 } }]"
+  - ops:
+    - op: remove
+      nodes:
+      - a
+      boxes:
+      - n
+    changes: "--- \n+++ \n@@ -2,4 +2,4 @@\n-boxes: { m: { blocks: { a: { driver: x }, b: { algorithm: y }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }\n-groups: { g: { period: 1ms, blocks: [a, b] }, h: { period: 1ms, blocks: [c] } }\n-edges: [a.o -> b.i, \"a.o -> [b.j, c.i]\", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]\n-taps: [{ output: b.o, record: true }, { output: a.o, record: true }]\n+boxes: { m: { blocks: { b: { algorithm: y }, c: { algorithm: z } } } }\n+groups: { g: { period: 1ms, blocks: [b] }, h: { period: 1ms, blocks: [c] } }\n+edges: [b.o -> c.j]\n+taps: [{ output: b.o, record: true }]"
+  - ops:
+    - op: remove
+      groups:
+      - h
+      nodes:
+      - b
+    changes: "--- \n+++ \n@@ -2,4 +2,4 @@\n-boxes: { m: { blocks: { a: { driver: x }, b: { algorithm: y }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }\n-groups: { g: { period: 1ms, blocks: [a, b] }, h: { period: 1ms, blocks: [c] } }\n-edges: [a.o -> b.i, \"a.o -> [b.j, c.i]\", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]\n-taps: [{ output: b.o, record: true }, { output: a.o, record: true }]\n+boxes: { m: { blocks: { a: { driver: x }, c: { algorithm: z } } }, n: { blocks: { d: { driver: x } } } }\n+groups: { g: { period: 1ms, blocks: [a] } }\n+edges: [\"a.o -> [c.i]\", { from: a.p, to: [c.k], qos: { depth: 1 } }]\n+taps: [{ output: a.o, record: true }]"
+  - ops:
+    - op: remove
+      edges:
+      - from: a.o
+        to: b.i
+      - from: a.o
+        to: b.j
+    changes: "--- \n+++ \n@@ -4 +4 @@\n-edges: [a.o -> b.i, \"a.o -> [b.j, c.i]\", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]\n+edges: [\"a.o -> [c.i]\", { from: a.p, to: [b.k, c.k], qos: { depth: 1 } }, b.o -> c.j]"
+- about: 'braces next to each other: an item goes in the map it is for'
+  text: |
+    version: 1
+    boxes: {m: {blocks: {a: {driver: x}}}}
+  cases:
+  - ops:
+    - op: add_block
+      box: m
+      name: b
+      kind: driver
+      type: y
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-boxes: {m: {blocks: {a: {driver: x}}}}\n+boxes: {m: {blocks: {a: {driver: x}, b: { driver: y }}}}"
+  - ops:
+    - op: set_block
+      block: a
+      key: threads
+      value: '2'
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-boxes: {m: {blocks: {a: {driver: x}}}}\n+boxes: {m: {blocks: {a: {driver: x, threads: 2}}}}"
+  - ops:
+    - op: add_resource
+      box: m
+      name: r
+      type: x/Y
+    changes: "--- \n+++ \n@@ -2 +2 @@\n-boxes: {m: {blocks: {a: {driver: x}}}}\n+boxes: {m: {blocks: {a: {driver: x}}, resources: { r: { type: x/Y } }}}"
+- about: a text over several lines keeps them when its entry moves
+  text: |
+    version: 1
+    boxes:
+      m: { blocks: { a: { driver: x, description: "one
+
+              two" } } }
+      n: { blocks: {} }
+  cases:
+  - ops:
+    - op: move_to_box
+      nodes:
+      - a
+      box: n
+    changes: "--- \n+++ \n@@ -3 +3,2 @@\n-  m: { blocks: { a: { driver: x, description: \"one\n+  m: { blocks: {} }\n+  n: { blocks: { a: { driver: x, description: \"one\\ntwo\" } } }\n@@ -5,3 +5,0 @@\n-          two\" } } }\n-  n: { blocks: {} }\n-"

@@ -8,12 +8,14 @@ import type { Pin } from "../../shared/group_view";
 import { loopGroup, placePins } from "../../shared/group_view";
 import { formatNs, healthOf } from "../../shared/live_stats";
 import type { GraphBlock, GraphPort, Target } from "../../shared/protocol";
+import { PORT_SCHEME } from "../../shared/protocol";
 import { treeRootLive } from "../../shared/tree_live";
 import type { Marks } from "./contexts";
 import {
   GraphContext,
   LiveContext,
   markClass,
+  OpenDetailsContext,
   OverPortContext,
   ProblemContext,
   RenameContext,
@@ -46,7 +48,7 @@ function HealthDot({ node, instance = false }: { node: string; instance?: boolea
   );
 }
 
-function Name({
+export function Name({
   id,
   label,
   className,
@@ -423,7 +425,7 @@ export function LoopBlock({ id, data: { block } }: NodeProps<LoopNode>) {
       <Badge marks={marks} />
       <div className="block-head">
         <div className="block-title">
-          <span className="block-name">{block.label}</span>
+          <Name id={loopGroup(id)} label={block.label} className="block-name" rename={renameGroup} />
         </div>
         <div className="block-type">
           group · {block.type} · {group?.blocks.length ?? 0} blocks
@@ -477,6 +479,9 @@ export function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
   // A URI's ends come and go as it is connected: an end drawn but never measured has no line to it
   const update = useUpdateNodeInternals();
   useEffect(() => update(id), [uri.incoming, uri.outgoing, id, update]);
+  const graph = useContext(GraphContext);
+  const port =
+    graph?.subgraph && !graph.readOnly && uri.id.startsWith(PORT_SCHEME) ? uri.id.slice(PORT_SCHEME.length) : null;
   return (
     <div
       className={`uri${uri.id.startsWith("config://") ? " uri-config" : ""}`}
@@ -485,7 +490,19 @@ export function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
     >
       <HealthDot node={uri.id} />
       {uri.incoming && <Handle type="target" position={Position.Left} isConnectable={false} />}
-      {uri.id}
+      {port === null ? (
+        uri.id
+      ) : (
+        <>
+          {PORT_SCHEME}
+          <Name
+            id={port}
+            label={port}
+            className="port-name"
+            rename={(from, to) => host.postMessage({ type: "renamePort", from, to })}
+          />
+        </>
+      )}
       {uri.outgoing && <Handle type="source" position={Position.Right} isConnectable={false} />}
     </div>
   );
@@ -494,6 +511,8 @@ export function Uri({ id, data: { uri } }: NodeProps<UriNode>) {
 export function Box({ data }: NodeProps<BoxNode>) {
   const marks = useContext(ProblemContext).boxes.get(data.box);
   const threads = data.threads === null ? "" : `${data.threads} thread${data.threads === 1 ? "" : "s"}`;
+  const openDetails = useContext(OpenDetailsContext);
+  const settings = useContext(GraphContext)?.boxSettings !== undefined; // a sub-graph's blocks are in no box of its own
   const state = useContext(LiveContext).get(data.box)?.now.state;
   return (
     <div className={`box-frame${data.target ? " box-target" : ""}${markClass(marks)}`} data-box={data.box}>
@@ -509,16 +528,18 @@ export function Box({ data }: NodeProps<BoxNode>) {
             {state}
           </span>
         )}
-        <span
-          className="box-threads"
-          title="Its threads: workers + THREADS - 1 of its blocks. Double-click to set workers"
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            host.postMessage({ type: "setBoxWorkers", box: data.box });
-          }}
-        >
-          {threads || "workers"}
-        </span>
+        {settings && (
+          <span
+            className="box-threads"
+            title="Its threads: workers + THREADS - 1 of its blocks. Click for the box's settings, double-click to open them"
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              openDetails();
+            }}
+          >
+            {threads || "settings"}
+          </span>
+        )}
         <Badge marks={marks} />
       </div>
       {data.empty && <div className="box-empty">Empty: drop blocks here</div>}
@@ -633,6 +654,8 @@ function PinSide({ id, pins, side }: { id: string; pins: Pin[]; side: "in" | "ou
   );
 }
 
+const renameGroup = (from: string, to: string) => host.postMessage({ type: "renameGroup", from, to });
+
 export function Group({ id, data }: NodeProps<GroupNode>) {
   const g = data.group;
   const live = useContext(LiveContext).get(data.box ?? "");
@@ -656,7 +679,7 @@ export function Group({ id, data }: NodeProps<GroupNode>) {
         className="group-head"
         title="A control-loop group: its blocks run one after the other, once per period, on its own thread"
       >
-        <span className="group-name">{g.id}</span>
+        <Name id={g.id} label={g.id} className="group-name" rename={renameGroup} />
         <span className="group-period">{g.period ?? "no period"}</span>
         {now && now.start_delay.count > 0 && (
           <span

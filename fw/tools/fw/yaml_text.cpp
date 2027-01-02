@@ -231,9 +231,12 @@ std::string spliced(const std::string& text, Splices splices) {
     std::stable_sort(splices.begin(), splices.end(),
                      [](const Splice& a, const Splice& b) { return a.start > b.start; });
     std::string out = text;
+    auto later = text.size();  // where the change after this one starts
     for (const auto& s : splices) {
-        const auto end = std::min(std::max(s.end, s.start), out.size());
+        const auto end = std::min(std::max(s.end, s.start), text.size());
+        if (end > later) throw std::logic_error("two changes of the same text");
         out = out.substr(0, s.start) + s.text + out.substr(end);
+        later = s.start;
     }
     return out;
 }
@@ -400,17 +403,22 @@ Splices Doc::cut(const Node& coll, const Node* key, const std::function<bool(std
     for (std::size_t i = 0; i < count; ++i) kept += (goes[i] = drop(i)) ? 0 : 1;
     if (kept == count) return {};
     const char* const none = coll.map() ? "{}" : "[]";
+    Splices out;
     if (coll.flow && !has_comment(coll.start, coll.end)) {  // rule 5: written again from what stays
-        std::vector<std::string> inner;
+        if (kept == 0) return {{coll.start, coll.end, none}};
+        // Only what is between the ones that stay: a change inside one of them may come with this
+        auto from = coll.start;
+        std::string between = coll.map() ? "{ " : "[";
         for (std::size_t i = 0; i < count; ++i) {
             if (goes[i]) continue;
             const auto s = span(coll, i);
-            inner.push_back(text.substr(s.start, s.end - s.start));
+            out.push_back({from, s.start, between});
+            from = s.end;
+            between = ", ";
         }
-        const auto all = fw::internal::joined(inner, ", ");
-        return {{coll.start, coll.end, coll.map() ? (kept > 0 ? "{ " + all + " }" : none) : "[" + all + "]"}};
+        out.push_back({from, coll.end, coll.map() ? " }" : "]"});
+        return out;
     }
-    Splices out;
     for (std::size_t i = 0; i < count; ++i) {
         if (!goes[i]) continue;
         const auto s = span(coll, i);
@@ -464,7 +472,7 @@ Splice Doc::insert_line(std::size_t after, const std::string& line) const {
 // ends that line, the comma before the comment and the item on a line of its own. An item that ends with a comment of
 // its own (moved_entry) brings the line the } or ] goes on
 Splices Doc::append_to(const Node& coll, const std::string& item) const {
-    const auto close = text.rfind(coll.map() ? '}' : ']', coll.end);
+    const auto close = coll.end - 1;
     const bool none = coll.size() == 0;
     const auto last_end = none ? close : span(coll, coll.size() - 1).end;
     if (none || !has_comment(last_end, close)) {
@@ -593,6 +601,19 @@ std::string Doc::flow_text(const Node& n, std::size_t from, std::size_t indent) 
     return open + nl + fw::internal::joined(items, nl) + "\n" + std::string(indent, ' ') + close;
 }
 
+std::string Doc::on_one_line(const Node& n, std::size_t start, std::size_t end) const {
+    std::string out;
+    const std::function<void(const Node&)> visit = [&](const Node& x) {
+        for (const auto& p : x.pairs) visit(p.value);
+        for (const auto& i : x.items) visit(i);
+        if (!x.scalar() || text.find('\n', x.start) >= x.end) return;
+        out += one_line(std::string_view(text).substr(start, x.start - start)) + quoted(x.value);
+        start = x.end;
+    };
+    visit(n);
+    return out + one_line(std::string_view(text).substr(start, end - start));
+}
+
 std::string Doc::flow_entry(const Node& map, std::size_t item) const {
     const Pair& pair = map.pairs[item];
     const auto own = span(map, item);
@@ -615,8 +636,7 @@ std::string Doc::moved_entry(const Node& map, std::size_t item, const Node* into
     if (into) {
         if (!own.commented)
             return pair.name() + ": " +
-                   (value_flow ? one_line(std::string_view(text).substr(value.start, own.end - value.start))
-                               : flow_text(value, pair.key.end, 0));
+                   (value_flow ? on_one_line(value, value.start, own.end) : flow_text(value, pair.key.end, 0));
         // Lines of their own, under the line the { } starts on: the comments above, the entry, the comment after it
         // (a block's last comment is its last line's, which flow_text writes)
         const auto line = line_start(into->start);
@@ -631,8 +651,8 @@ std::string Doc::moved_entry(const Node& map, std::size_t item, const Node* into
     }
     if (map.flow) {
         // Out of { }, among lines: the comments above at no indentation, as its first line; its other lines under it
+        if (!own.commented) return on_one_line(value, own.start, own.end);
         const auto s = text.substr(own.start, own.end - own.start);
-        if (!own.commented) return one_line(s);
         auto lines = own.above;
         lines.push_back(reindented(s, 2) + (own.trailing.empty() ? "" : " " + own.trailing));
         return fw::internal::joined(lines, "\n");

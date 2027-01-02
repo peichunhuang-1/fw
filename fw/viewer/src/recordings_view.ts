@@ -12,6 +12,8 @@ import {
   type Place,
   placeLabel,
   placesOf,
+  pruneList,
+  type PruneRule,
   recAction,
   type RecList,
   recList,
@@ -68,9 +70,12 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
   #fw: Promise<Fw | null> | undefined;
   // How it asks and tells (tests replace them)
   ask = (prompt: string, value: string) => vscode.window.showInputBox({ prompt, value }) as Promise<string | undefined>;
-  confirm = async (message: string, yes: string) =>
-    (await vscode.window.showWarningMessage(message, { modal: true }, yes)) === yes;
+  confirm = async (message: string, yes: string, detail?: string) =>
+    (await vscode.window.showWarningMessage(message, { modal: true, detail }, yes)) === yes;
+  choose = async <T>(title: string, rows: (vscode.QuickPickItem & { value: T })[]): Promise<T | undefined> =>
+    (await vscode.window.showQuickPick(rows, { title }))?.value;
   tell = (message: string) => void vscode.window.showErrorMessage(message);
+  say = (message: string) => void vscode.window.showInformationMessage(message);
 
   // live: the running graphs, told by fw_agent
   #running = new Set<number>();
@@ -98,6 +103,21 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
     this.#recCache.clear();
     this.#fw = undefined; // a build may have brought it, or a setup script
     this.#changed.fire();
+  }
+
+  // The places fw rec finds, the project's of each folder first, and the folders it cannot list (no package.xml). Null
+  // without fw
+  async #places(): Promise<{ fw: Fw; places: Place[]; without: vscode.WorkspaceFolder[] } | null> {
+    const fw = await this.fw();
+    if (!fw) return null;
+    const lists: { folder: string; list: RecList }[] = [];
+    const without: vscode.WorkspaceFolder[] = [];
+    for (const folder of vscode.workspace.workspaceFolders ?? []) {
+      const list = await this.#recList(fw, folder.uri.fsPath);
+      if (typeof list === "string") without.push(folder);
+      else lists.push({ folder: folder.uri.fsPath, list });
+    }
+    return { fw, places: placesOf(lists), without };
   }
 
   #list(root: string) {
@@ -128,19 +148,12 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     if (!item) {
       const live: Item[] = this.live ? [{ kind: "live" }] : [];
-      // With fw: every place, the project's of each folder first; one place alone is not a group
-      const fw = await this.fw();
-      let groups: Item[] = folders.map((folder): Item => ({ kind: "folder", folder }));
-      if (fw) {
-        const lists: { folder: string; list: RecList }[] = [];
-        const without: Item[] = []; // a folder fw rec cannot list (no package.xml): read here
-        for (const folder of folders) {
-          const r = await this.#recList(fw, folder.uri.fsPath);
-          if (typeof r === "string") without.push({ kind: "folder", folder });
-          else lists.push({ folder: folder.uri.fsPath, list: r });
-        }
-        groups = [...placesOf(lists).map((place): Item => ({ kind: "place", place })), ...without];
-      }
+      // With fw: every place; one place alone is not a group. A folder fw rec cannot list is read here
+      const found = await this.#places();
+      const groups: Item[] = [
+        ...(found?.places ?? []).map((place): Item => ({ kind: "place", place })),
+        ...(found?.without ?? folders).map((folder): Item => ({ kind: "folder", folder })),
+      ];
       if (groups.length === 1) return [...(await this.getChildren(groups[0])), ...live];
       return [...groups, ...live];
     }
@@ -401,6 +414,73 @@ export class RecordingsView implements vscode.TreeDataProvider<Item> {
           failed.push(`${path.basename(i.file.path)}: ${(e as Error).message}`);
         }
       }
+    }
+    if (failed.length) this.tell(`Not deleted: ${failed.join("; ")}`);
+    this.refresh();
+  }
+
+  // The old recordings of a place, of all its graphs or of one: what would go is shown first, and only that goes.
+  // at: the place asked on; none: the one that has any, or asked
+  async prune(at?: Item) {
+    const all = await this.#places();
+    if (!all) return this.tell("fw is not found: old recordings are removed with fw rec");
+    const some = all.places.filter((p) => p.sessions.length > 0);
+    const place =
+      at?.kind === "place"
+        ? at.place
+        : some.length > 1
+          ? await this.choose(
+              "Whose recordings",
+              some.map((p) => ({ label: placeLabel(p, os.homedir()), description: p.location, value: p })),
+            )
+          : some[0];
+    if (!place) return some.length === 0 ? this.say("There are no recordings to remove") : undefined;
+    const graphs = [...new Set(place.sessions.map((s) => s.graph).filter(Boolean))].sort();
+    const graph =
+      graphs.length > 1
+        ? await this.choose("The recordings of which graph", [
+            { label: "Every graph", description: `${place.sessions.length} recordings`, value: "" },
+            ...graphs.map((g) => ({
+              label: g,
+              description: `${place.sessions.filter((s) => s.graph === g).length} recordings`,
+              value: g,
+            })),
+          ])
+        : "";
+    if (graph === undefined) return;
+    const way = await this.choose<"keep" | "older">("Which are removed", [
+      { label: "All but the newest…", description: "how many stay", value: "keep" },
+      { label: "The older ones…", description: "older than how long, or than a day", value: "older" },
+    ]);
+    if (!way) return;
+    const given = (
+      await this.ask(
+        way === "keep"
+          ? "How many of the newest stay"
+          : "Older than: 12h, 7d, or a day or time such as 2026-11-10 or 2026-11-10T08:00",
+        way === "keep" ? "20" : "7d",
+      )
+    )?.trim();
+    if (!given) return;
+    if (way === "keep" && !/^\d+$/.test(given)) return this.tell(`'${given}' is no number of recordings`);
+    const rule: PruneRule = {
+      ...(way === "keep" ? { keep: Number(given) } : { olderThan: given }),
+      ...(graph ? { graph } : {}),
+    };
+    const listed = await pruneList(all.fw, place, rule);
+    if (typeof listed === "string") return this.tell(listed);
+    const gone = listed.filter((s) => !s.recording);
+    if (gone.length === 0) return this.say("Nothing to remove");
+    const size = formatSize(gone.reduce((n, s) => n + s.size, 0));
+    const n = `${gone.length} recording${gone.length === 1 ? "" : "s"}`;
+    const rows = gone.slice(0, 12).map((s) => `${s.session}  (${formatSize(s.size)})`);
+    if (gone.length > rows.length) rows.push(`and ${gone.length - rows.length} more`);
+    const question = `Delete ${n} (${size}) of ${place.location}? They are removed for good, not moved to the trash.`;
+    if (!(await this.confirm(question, `Delete ${n}`, rows.join("\n")))) return;
+    const failed: string[] = [];
+    for (const s of gone) {
+      const why = await recAction(all.fw, { session: s.session, location: place.location }, place.root, "rm");
+      if (why) failed.push(`${s.session}: ${why}`);
     }
     if (failed.length) this.tell(`Not deleted: ${failed.join("; ")}`);
     this.refresh();

@@ -65,6 +65,7 @@ import { EdgeHint, lineHint, useEdgePick } from "./edge_pick";
 import { elkLayout } from "./elk_layout";
 import { GlassControls } from "./glass_lens";
 import { OrthoEdgeView } from "./ortho_edge";
+import { ProblemWhy } from "./problem_why";
 import { answerProbe } from "./test_probe";
 import type { Slot, TreeLayout } from "./tree_layout";
 import { cardLines, layoutTree, nearestSlot } from "./tree_layout";
@@ -160,6 +161,7 @@ function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) =
           {shown.map((p, i) => (
             <div key={i} className={`problem problem-${p.severity}`} onClick={() => go(p)}>
               {p.message}
+              <ProblemWhy problem={p} />
             </div>
           ))}
         </div>

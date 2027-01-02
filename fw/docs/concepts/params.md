@@ -155,6 +155,18 @@ config/slam.yaml group '(default)'
 
 `fw params diff`、`commit` 與 `discard` 以覆寫檔本身指定（`config://slam.yaml`），不接受 `<實例>:` 的寫法。實例未連接覆寫檔時，`fw params set` 會指出應先連接一個覆寫檔。
 
+## 編輯器裡的表單
+
+在 fw editor 中選取檔案的 `config://` 節點，它的詳情面板就是一份表單，由讀取這個檔案的結構產生：每個欄位附 `UNIT`、`RANGE` 與 `DESC`，依結構的順序排列，並以所屬的群組分開。
+
+- **讀這個檔案的框都沒有在執行**：值立即寫進檔案，和 [`fw params edit`](../reference/commands.md) 相同。註解會保留。和 `DEFAULT` 相同的值不寫；**Default** 把已經寫在檔案裡的值拿掉。
+- **讀它的框正在執行**：值送到執行中的框，和 `fw params set` 相同，欄位下方寫出檔案裡目前的值。在工具列的 **unsaved params** 清單 commit 或 discard。
+- 超出 `RANGE` 或型別不對的值，在輸入時就拒絕。
+- 檔案裡不屬於結構的鍵（例如拼錯的名稱）會列出來，附上 **Take it out**。
+- 還沒有的檔案，設定第一個值時建立，或按 **Create with the defaults…** 寫出所有欄位。
+
+有幾個結構讀同一個檔案時，每個結構各有一段。
+
 ## 分組與持久化
 
 `GROUP` 把欄位分組，一組是寫回檔案的最小單位，必須一起寫回或一起放棄。例如外參的旋轉與平移應放在同一組，以免只存了一半：

@@ -15,6 +15,7 @@ import {
   graphSubgraphs,
   installedPackageOf,
   listSubgraphRefs,
+  placesNaming,
   readSubgraphInfo,
   resolveSubgraphRef,
   subgraphInstanceName,
@@ -23,6 +24,7 @@ import {
 import { subgraphToGraph } from "../src/subgraph_view";
 import { listInstalledTrees, treeBlockName, treePaletteItems } from "../src/tree_files";
 import { toNodes } from "../webview/graph/layout";
+import { manifestBlock } from "./suite/package";
 import { MANIFEST } from "./support";
 
 // ---- Placed sub-graphs on the canvas ----
@@ -320,17 +322,38 @@ test("a sub-graph's ports: the side each is on, and drawn as port:// nodes", () 
     "    goal: { to: [ctl.goal, motor.goal] }",
     "  outputs:",
     "    torque: { from: motor.torque }",
+    "  sim:",
+    "    wheel: { bind: motor.torque }",
+    "    push: { bind: motor.cmd }",
     "",
   ].join("\n");
   assert.equal(subgraphPortSide(t, "torque"), "outputs");
+  assert.equal(subgraphPortSide(t, "wheel"), "sim");
   assert.equal(subgraphPortSide(t, "nope"), null);
-  // The canvas draws them: port://goal feeds both, motor.torque feeds port://torque
+  // The canvas draws them: port://goal feeds both, motor.torque feeds port://torque. What a sim port binds is an input or
+  // an output of the device, which the manifest says
+  const port = (name: string) => ({ name, type: "fw/float64" });
+  const m = readManifest(
+    JSON.stringify({
+      fw_manifest: 1,
+      packages: [
+        {
+          package: "p",
+          blocks: [
+            manifestBlock("Motor", "driver", { inputs: [port("cmd"), port("goal")], outputs: [port("torque")] }),
+          ],
+        },
+      ],
+      builtin: [],
+    }),
+  );
+  assert.ok(typeof m !== "string");
   const view = parseGraph(
     t
       .replace("blocks:", "boxes:\n  subgraph:\n    blocks:")
       .replace("  ctl:", "      ctl:")
       .replace("  motor:", "      motor:"),
-    null,
+    m,
     {},
     [],
     null,
@@ -341,13 +364,17 @@ test("a sub-graph's ports: the side each is on, and drawn as port:// nodes", () 
   ).graph!;
   assert.deepEqual(view.uris.map((u) => [u.id, u.incoming, u.outgoing]).sort(), [
     ["port://goal", false, true],
+    ["port://push", false, true],
     ["port://torque", true, false],
+    ["port://wheel", true, false],
   ]);
   assert.deepEqual(view.edges.map((e) => e.id).sort(), [
     "ctl.cmd -> motor.cmd",
     "motor.torque -> port://torque",
+    "motor.torque -> port://wheel",
     "port://goal -> ctl.goal",
     "port://goal -> motor.goal",
+    "port://push -> motor.cmd",
   ]);
   // A sub-graph drives no robot: no robot node, and a robot:// in it is drawn as the URI it is (fw check refuses it)
   assert.equal(view.subgraph, true);
@@ -376,6 +403,39 @@ test("a sub-graph's ports: the side each is on, and drawn as port:// nodes", () 
     toNodes(graphView, null).some((n) => n.type === "world"),
     true,
   );
+});
+
+test("a port of a sub-graph file is named by the graphs that place it, where they connect, tap or bind it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fw-sub-"));
+  try {
+    const graphs = path.join(dir, "graphs");
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(graphs, rel)), { recursive: true });
+      fs.writeFileSync(path.join(graphs, rel), text);
+    };
+    const place = (more: string, ref = "subgraphs/drive.subgraph.yaml", at = "") =>
+      `boxes:\n  m:\n    blocks:\n      left: { subgraph: ${ref}${at} }\n${more}`;
+    write("subgraphs/drive.subgraph.yaml", "blocks: {}\n");
+    write("subgraphs/other.subgraph.yaml", "blocks: {}\n");
+    write("edge.graph.yaml", place("edges:\n  - a.x -> [left.goal, b.y]\n"));
+    write("tap.graph.yaml", place("taps:\n  - { output: left.goal, publish: true }\n"));
+    write("sim.graph.yaml", place("", undefined, ", sim: { goal: wheels }"));
+    write(
+      "nested.subgraph.yaml",
+      "blocks:\n  left: { subgraph: subgraphs/drive.subgraph.yaml }\nedges: [left.goal -> c.z]\n",
+    );
+    write("none.graph.yaml", place("edges:\n  - a.x -> left.goals\n  - left.go -> b.goal\n  - not_left.goal -> b.y\n"));
+    write("another.graph.yaml", place("edges:\n  - a.x -> left.goal\n", "subgraphs/other.subgraph.yaml"));
+    write("broken.graph.yaml", "boxes: {\n");
+    assert.deepEqual(placesNaming(path.join(graphs, "subgraphs", "drive.subgraph.yaml"), "goal", graphs, []), [
+      "edge.graph.yaml",
+      "nested.subgraph.yaml",
+      "sim.graph.yaml",
+      "tap.graph.yaml",
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("a sub-graph's probes, as the file writes them", () => {

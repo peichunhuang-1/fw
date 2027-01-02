@@ -151,7 +151,7 @@ test("a group's blocks are checked as fw check would, while they are chosen", ()
   assert.match(intProblem("x", 0, null)!, /whole number/);
 });
 
-test("an actuator's watchdogs as they apply: the registered ones, overridden or added by the graph; a device's actuate", () => {
+test("an actuator's watchdogs, the registered ones and the graph's; a device's actuate", () => {
   const h = (name: string, kind: string) => ({
     name,
     kind,
@@ -209,18 +209,20 @@ test("an actuator's watchdogs as they apply: the registered ones, overridden or 
   );
   assert.ok(typeof m !== "string");
   const block = (line: string) => parseGraph(HEAD + line + "edges: []\n", m).graph!.blocks[0];
-  assert.deepEqual(block("      w: { algorithm: W }\n")!.watchdogs, [{ port: "cmd", time: "200ms" }]);
-  assert.ok(block("      w: { algorithm: W }\n")!.actuator);
-  const b = block("      w: { algorithm: W, watchdog: { cmd: 0, trim: 50ms } }\n");
-  assert.deepEqual(b!.watchdogs, [
-    { port: "cmd", time: "0" },
-    { port: "trim", time: "50ms" },
+  const inputs = (line: string) => block(line)!.inputs.map((p) => [p.name, p.written, p.declared?.watchdog]);
+  assert.deepEqual(inputs("      w: { algorithm: W }\n"), [
+    ["cmd", undefined, "200ms"],
+    ["trim", undefined, null],
   ]);
-  const a = block("      a: { algorithm: A }\n");
-  assert.ok(!a!.actuator && a!.watchdogs.length === 0, "an algorithm without SAFE_STOP is no actuator");
-  assert.equal(block("      d: { device: D }\n")!.actuate, null);
+  assert.ok(block("      w: { algorithm: W }\n")!.actuator);
+  assert.deepEqual(inputs("      w: { algorithm: W, watchdog: { cmd: 0, trim: 50ms } }\n"), [
+    ["cmd", { watchdog: "0" }, "200ms"],
+    ["trim", { watchdog: "50ms" }, null],
+  ]);
+  assert.ok(!block("      a: { algorithm: A }\n")!.actuator, "an algorithm without SAFE_STOP is no actuator");
+  assert.deepEqual(block("      d: { device: D }\n")!.written, {});
   const d = block("      d: { device: D, actuate: true }\n");
-  assert.equal(d!.actuate, true);
+  assert.deepEqual(d!.written, { actuate: "true" });
   assert.ok(d!.kind === "device" && d!.canRestart);
 });
 
@@ -241,14 +243,9 @@ test("a group folds into one node with the ports chosen for it and those joined 
     type: id,
     missing: false,
     handlers: [],
-    threads: 1,
     reentrant: false,
-    onError: null,
-    restartBackoff: null,
     canRestart: true,
     actuator: false,
-    watchdogs: [],
-    actuate: null,
     sim: {},
     targets: null,
     simPorts: null,

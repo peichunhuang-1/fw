@@ -122,14 +122,9 @@ export function foldGroups(
       inputs: ports(false),
       outputs: ports(true),
       handlers: [],
-      threads: null,
       reentrant: false,
-      onError: null,
-      restartBackoff: null,
       canRestart: false,
       actuator: false,
-      watchdogs: [],
-      actuate: null,
       sim: {},
       targets: null,
       simPorts: null,
@@ -160,6 +155,7 @@ export function groupOnly(graph: GraphView, group: string): GraphView | null {
   const ids = new Set(blocks.map((b) => b.id));
   return {
     boxes: [...new Set(blocks.map((b) => b.box))],
+    boxSettings: graph.boxSettings,
     blocks,
     resources: [],
     uris: [],

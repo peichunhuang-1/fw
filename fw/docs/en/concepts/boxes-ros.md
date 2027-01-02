@@ -63,7 +63,7 @@ In fw editor, select a block: its details list each of its connections to other 
 
 A large message, such as an image or a point cloud, travels over DDS in many UDP fragments. Over best_effort, one lost fragment loses the whole message, and nothing is sent again. Fragments are lost when the receiving socket's buffer fills, for example while the receiving process is busy. Then most messages, or all of them, can go missing. The receiving box counts them as `lost`. It counts those between two messages that did arrive, and those after the last one that did, also when none arrives at all: the sending box reports once a second how many it sent. When most of what a sender sent in that time did not arrive, the receiving box warns once in its log. Linux counts these drops in `RcvbufErrors` on the `Udp:` line of `/proc/net/snmp`. Setting the `MALLOC_*` variables yourself (see [fw_container](../reference/commands.md)) makes this more likely: each large message then costs the receiver more. For large messages, do one of these:
 
-- On one machine, use `link: shm`.
+- On one machine, use `link: shm` (in fw editor, the `link` menu of the connection, above its QoS).
 - Make the connection reliable: override it as above, or declare `STREAM(n)` on the upstream output. A lost fragment is then sent again.
 - Give the receiving socket a larger buffer. With Cyclone DDS, the default RMW, set `CYCLONEDDS_URI` to `<CycloneDDS><Domain><Internal><SocketReceiveBufferSize min="4MB"/></Internal></Domain></CycloneDDS>`. The kernel's `net.core.rmem_max` must allow that size.
 
@@ -225,6 +225,8 @@ priority: { realtime: 50, cpus: [2, 3], lock_memory: true }
 | `on_crash: restart` | Restarts that box; other boxes are unaffected |
 | `restart_backoff` | How long to wait before restarting; required with `restart` |
 | `max_restarts`, `restart_window` | The maximum number of restarts within a time window, beyond which restarting stops. No limit by default |
+
+In fw editor, click the box's frame: its details have `on_crash` with these keys, and **Priority** with `nice`, `realtime`, `cpus` and `lock_memory`.
 
 The `mission` box of `ekf_nav` is set to restart automatically. The project includes a fault-injection block, `Chaos`: setting `crash_after_s` in `config/chaos.yaml` to a positive value (for example 20) makes the `mission` box call `abort()` that many seconds after starting. `fw launch` then prints messages about the box crashing and restarting; two seconds later `mission` is running again, while the other three boxes keep running. For a run in which a box crashed, the final exit code of `fw launch` is 5.
 
