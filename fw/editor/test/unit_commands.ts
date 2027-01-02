@@ -17,7 +17,7 @@ type Way =
 
 const fw = (command: string): Way => ({ fw: command });
 const none = (why: string): Way => ({ none: why });
-const GRAPH: Way = { lacks: "the graph file" };
+const GRAPH = fw("graph edit");
 const TREE: Way = { lacks: "the tree file" };
 const HOST: Way = { lacks: "the fw images on the host, where there is no fw" };
 const PAGE = none("the page telling its host of itself");
@@ -159,7 +159,7 @@ const viewerPage: Record<FromPage["op"], Way> = {
 const commands: Record<"editor" | "viewer" | "host", Record<string, Way>> = {
   editor: {
     "fw.newProject": fw("new"),
-    "fw.newGraph": GRAPH,
+    "fw.newGraph": fw("graph new"),
     "fw.openAsText": OPEN,
     "fw.targetSim": LOOK,
     "fw.targetReal": LOOK,
@@ -172,7 +172,7 @@ const commands: Record<"editor" | "viewer" | "host", Record<string, Way>> = {
     "fw.editBlock": OPEN,
     "fw.openSpecEditor": OPEN,
     "fw.newGroup": GRAPH,
-    "fw.extractSubgraph": GRAPH,
+    "fw.extractSubgraph": fw("graph extract"),
     "fw.probeFromSelection": GRAPH,
     "fw.exportPackage": fw("pack"),
     "fw.exposePort": GRAPH,

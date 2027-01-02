@@ -45,6 +45,14 @@ fw packages [--json]                            列出 AMENT_PREFIX_PATH 搜尋�
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 將專案匯出成可 apt-get install 的 .deb（預設安裝於 /opt/ros/$ROS_DISTRO）
 fw build [--root <project>] [--workspace <dir>]  建置專案的套件（以 colcon build）
+fw graph new <graph> [--ros-distro <distro>]    寫出一張空的圖
+fw graph edit <graph> <operation> [<name>=<value>]...
+                                                修改圖檔，和編輯器的畫布做的一樣
+fw graph edit <graph> --ops <file | ->          一次做好幾個操作（JSON 陣列）：全部成功才寫檔
+fw graph edit <graph> --json                    給編輯器用：內容與操作從 stdin 讀，新的內容寫到 stdout
+fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]
+                                                把幾個 block 移進子圖檔，原位放上這個子圖
+fw graph operations [--json]                    列出所有操作與各自的參數
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 只檢查，不執行
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -98,6 +106,21 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 - `fw tap` 只影響這一次執行：沒有寫出的開關保持原狀，圖檔不變。要每次執行都有，寫在圖檔的 `taps:`（[tap](../concepts/recording.md#tap)）。`--record on` 需要框有 `tap_record: true`；資源要用 `--period` 說明多久取樣一次。
 
 `fw build` 在工作區執行 `colcon build --packages-select <套件>`，結束碼就是 colcon 的。工作區是專案往上最近一個有 `install/setup.bash` 的資料夾，都沒有時就是專案本身；`--workspace` 可以另外指定。建置之後仍要自己 `source install/setup.bash`，指令改不了呼叫它的 shell。
+
+`fw graph edit` 修改圖檔，和編輯器畫布做的是同一件事：畫布的每個修改都是呼叫它。它只改操作所指的那幾行，註解和其他內容的寫法不變。
+
+```bash
+fw graph edit graphs/nav.graph.yaml add_block name=plan kind=algorithm type=planner box=main
+fw graph edit graphs/nav.graph.yaml connect from=slam.pose to=plan.pose
+fw graph edit graphs/nav.graph.yaml set_queue block=plan port=pose depth=4 policy=drop_oldest
+fw graph edit graphs/nav.graph.yaml remove nodes=plan        # 連它的連線與 tap 一起
+```
+
+- `fw graph operations` 列出所有操作與各自的參數。清單寫成 `a,b`，對應寫成 `a=x,b=y`，連線寫成 `a.out->b.in`（在 shell 裡要加引號）。空的值（`policy=`）表示把這個設定從檔案拿掉。清單或對應裡的值本身有逗號時，要用 `--ops`。
+- `--ops <檔案>`（`-` 為 stdin）讀一個 JSON 陣列：`[{"op": "connect", "from": "slam.pose", "to": "plan.pose"}, ...]`。每個操作接著前一個的結果做；有一個被拒絕，檔案就維持原樣。
+- 它懂圖檔的寫法，不判斷圖合不合理：改完要執行 `fw check`。`*.subgraph.yaml` 也可以改；子圖檔沒有框，`port://<名稱>` 是它的埠。
+- `fw graph extract` 寫出 `graphs/subgraphs/<name>.subgraph.yaml`，跨越邊界的每條連線都經過一個埠；哪些埠是資源或服務，從已建置的套件得知。子圖自己的埠或 probe 所指的 block 不能再往下移。
+- 不會動到圖的 `.layout.json`：在畫布上，新的 block 自動排位置，改名的 block 會失去原本的位置。
 
 `fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡唯讀掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態，以及因為種類不認得而略過的感測器與致動器。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效（[模擬](../concepts/sim.md#機器人與世界)）。
 

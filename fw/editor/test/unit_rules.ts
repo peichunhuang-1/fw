@@ -5,16 +5,15 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
-import { parse as parseYaml } from "yaml";
+import type { YAMLMap } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 import type { QueuePolicy } from "../shared/queues";
 import type { RosStamp } from "../shared/ros_topics";
 import type { RobotInfo, SimInfo } from "../src/check";
-import { setQueue } from "../src/graph_edits";
 import { parseGraph } from "../src/graph_model";
 import { groupNameProblem, groupProblem } from "../src/group_check";
 import { readManifest } from "../src/manifest";
 import { bindProblem } from "../webview/sim_bind";
-import { ok } from "./support";
 
 interface Case {
   case: string;
@@ -41,6 +40,14 @@ const files = fs
   .filter((f) => f.endsWith(".yaml"))
   .sort();
 
+// The graph with this queue written for the input
+function queued(graph: string, block: string, port: string, queue: object): string {
+  const doc = parseDocument(graph);
+  const box = (doc.get("boxes") as YAMLMap).items.find((b) => (b.value as YAMLMap).hasIn(["blocks", block]))!;
+  doc.setIn(["boxes", box.key, "blocks", block, "queue"], doc.createNode({ [port]: queue }));
+  return String(doc);
+}
+
 test("the rule fixtures: fw.json has the blocks and every graph", () => {
   assert.ok(typeof manifest !== "string" && manifest.blocks.size > 0, `fw.json's manifest: ${String(manifest)}`);
   assert.deepEqual(Object.keys(said.fixtures).sort(), files);
@@ -63,7 +70,7 @@ for (const file of files) {
       if (c.queue) {
         const [block, port] = c.queue.port.split(".") as [string, string];
         const over = typeof c.queue.graph === "number" ? { depth: c.queue.graph } : c.queue.graph;
-        const changed = over ? read(ok(setQueue(fixture.graph, block, port, over))) : graph;
+        const changed = over ? read(queued(fixture.graph, block, port, over)) : graph;
         const queue = changed.blocks.find((b) => b.id === block)?.inputs.find((p) => p.name === port)?.queue;
         assert.equal(queue?.depth, c.depth, what);
         if (over && "policy" in over) assert.equal(queue?.policy, over.policy, what);

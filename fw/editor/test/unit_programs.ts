@@ -14,7 +14,7 @@ import type { BoxInfo } from "../src/agent_client";
 import { AgentClient } from "../src/agent_client";
 import { forTarget, readCheckOutput, runCheck } from "../src/check";
 import { buildProgress } from "../src/fw_process";
-import { recordersOf } from "../src/graph_edits";
+import { recordersOf } from "../src/graph_reads";
 import { LaunchLog, rotateLogs } from "../src/launch_log";
 import { manifestStamp } from "../src/manifest";
 import { baseImage, createProject } from "../src/project_create";

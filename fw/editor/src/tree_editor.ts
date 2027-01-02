@@ -150,7 +150,8 @@ const LEAF_KINDS: (vscode.QuickPickItem & { scaffold: LeafKind })[] = [
   { label: "condition", description: "reads its inputs, writes nothing", scaffold: "bt_condition" },
 ];
 
-export class TreeSession extends CanvasSession<ToTreeWebview> {
+export class TreeSession extends CanvasSession<ToTreeWebview, never> {
+  protected readonly editCommand = "tree";
   private infos: TreeInfo[] = [];
   private problems: Problem[] = [];
   private last: TreeView | null = null;

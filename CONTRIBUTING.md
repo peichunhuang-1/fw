@@ -25,7 +25,7 @@ says the same. A change that touches several rows runs what each needs.
 | Code of any kind, wherever it is (`*.cpp`, `*.hpp`, `*.ts`, `*.tsx`, `*.mjs`, `*.css`, `*.py`, `*.sh`), and the style's rules (`lint/`, `fw/.clang-format`, `.prettierrc.json`, `ruff.toml`, `.shellcheckrc`) | style, besides what its row says | the same |
 | `fw/docs/`, `fw/examples/tutorial.yaml` | C++, the docs' tests only | the same |
 | `fw/editor/`, `fw/viewer/`, `fw/host/`, `fw/shared/` | editor | the same |
-| `fw/viewer/test/fixtures/`, `fw/tests/fixtures/agent_messages.json`, `fw/tests/fixtures/rules/`, `fw/tests/fixtures/ekf_nav/graphs/` | C++, editor | the same |
+| `fw/viewer/test/fixtures/`, `fw/tests/fixtures/agent_messages.json`, `fw/tests/fixtures/*_operations.json`, `fw/tests/fixtures/rules/`, `fw/tests/fixtures/ekf_nav/graphs/` | C++, editor | the same |
 | `fw/include/fw/sim_protocol.hpp`, `fw/src/units.cpp`: what fw installs that the editor's tests read too | C++, `.deb`, editor | C++ on both architectures, `.deb`, editor, examples |
 | `fw/tests/`, `fw/bench/`, `fw/examples/*.cpp`, `fw/examples/*.hpp` | C++ | C++ on both architectures |
 | `fw/src/`, `fw/include/`, `fw/tools/`, `fw/fw_msgs/`, `fw/cmake/`, `fw/CMakeLists.txt`, `fw/third_party/` | C++, `.deb` | C++ on both architectures, `.deb`, examples |
