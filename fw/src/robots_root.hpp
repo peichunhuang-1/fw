@@ -1,7 +1,7 @@
 #pragma once
 
 // Where the robots of this machine are:
-//   Host fixed root:      ~/<host_assets_rel>/robots  (managed by fw_sim; read-only in fw)
+//   Host fixed root:      ~/<host_assets_rel>/robots  (managed by fw_sim; fw writes there only in fw robots sync)
 //   Container mountpoint: <robots_root> (/robots)
 // Single source of truth for graph_file.cpp, fw robots, and fw doctor.
 
@@ -56,7 +56,7 @@ inline std::string fixed_host_worlds_display() { return std::string("~/") + sim_
 
 inline std::string fixed_devcontainer_mount() {
     return std::string("source=${localEnv:HOME}/") + sim_protocol::host_robots_rel +
-           ",target=" + sim_protocol::robots_root + ",type=bind,readonly";
+           ",target=" + sim_protocol::robots_root + ",type=bind";
 }
 
 inline std::string fixed_devcontainer_init_command() {

@@ -6,8 +6,9 @@ import { useContext, useEffect } from "react";
 import { Icon } from "../../../shared/icons";
 import type { GraphWorld } from "../../shared/protocol";
 import { HARDWARE_HANDLE, WORLD_ID } from "../../shared/protocol";
+import { sharedInWords } from "../../shared/shared_robot";
 import { modeNote } from "../sim_bind";
-import { OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
+import { OpenDetailsContext, OverPortContext, TargetContext, WorldLiveContext } from "./contexts";
 import { host } from "./host";
 import type { WorldNode } from "./model";
 
@@ -27,7 +28,7 @@ function Unmounted({ world }: { world: GraphWorld }) {
     <div
       id="robots-unmounted"
       className="world-unmounted tool-error"
-      title="Shared robot repositories live at ~/.local/share/fw/assets/robots on the host (managed by fw sim) and are mounted read-only at /robots"
+      title="Shared robot repositories live at ~/.local/share/fw/assets/robots on the host (managed by fw sim) and are mounted at /robots"
     >
       not mounted: {world.unmounted} is not in this container, so the robot's robot.yaml cannot be read{" "}
       <button
@@ -48,12 +49,34 @@ function RobotTools({ world }: { world: GraphWorld }) {
       <button
         id="add-robot"
         className="tool world-robot"
-        title="The robot this graph runs on: from /robots (managed by fw sim), the running world, or a robot.yaml"
+        title="The robot this graph runs on: this project's own, one from /robots (managed by fw sim), the running world's, or a robot.yaml"
         onClick={() => host.postMessage({ type: "addRobot" })}
       >
         {world.none ? "Add robot…" : "Change robot…"}
       </button>
     </div>
+  );
+}
+
+// Whether the graph's robot is the shared one the world reads: in one line, which opens the details that say where not.
+// Nothing for the shared robot itself, and for one the graph only names
+function SharedState({ world }: { world: GraphWorld }) {
+  const open = useContext(OpenDetailsContext);
+  const s = world.shared;
+  if (!s || s.state === "shared") return null;
+  return (
+    <button
+      id="robot-shared"
+      className={`tool world-robot world-shared world-shared-${s.state}`}
+      title={
+        s.state === "different"
+          ? "No box starts in the simulated world while its robot is another one. The details list each difference and make the two the same"
+          : `The shared robot is the one the simulated world reads: ${s.folder}`
+      }
+      onClick={open}
+    >
+      {sharedInWords(s.state, s.differences.length)}
+    </button>
   );
 }
 
@@ -193,7 +216,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
   // What moves the ports below: the rows, and the head's mode row (its step timeout, its note on the world's mode)
   const names =
     (world.resources ?? []).map((r) => r.name).join() +
-    `|${world.hardware?.length ?? 0}|${world.unmounted ?? ""}` +
+    `|${world.hardware?.length ?? 0}|${world.unmounted ?? ""}|${world.shared?.state ?? ""}` +
     `|${world.mode}|${live?.found ? live.mode : ""}`;
   useEffect(() => update(id), [names, id, update]);
   const setOverPort = useContext(OverPortContext);
@@ -209,6 +232,7 @@ function WorldSim({ id, world }: { id: string; world: GraphWorld }) {
           {world.name ?? (world.robot || "no robot")}
           {world.instance ? ` · ${world.instance}` : ""}
         </div>
+        <SharedState world={world} />
         <RobotTools world={world} />
         <div id="world-live" className="world-live">
           {failure ? (

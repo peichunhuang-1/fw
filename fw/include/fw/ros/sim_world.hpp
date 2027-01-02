@@ -113,7 +113,8 @@ struct WorldProbe {
 WorldProbe probe_world(GraphSpec* g, std::chrono::milliseconds timeout = std::chrono::seconds(10),
                        std::chrono::milliseconds watch = std::chrono::seconds(2));
 
-// The checks of connect on a world message (sim-protocol.md), without ROS: empty when g may run in it; sets
+// The checks of connect on a world message (sim-protocol.md), without ROS: empty when g may run in it, its robot.yaml
+// the same as the one the world loaded; sets
 // the instance of g.sim_robot(), and what a robot named only has. Exposed for the tests.
 std::string check_world(const std::string& world_json, GraphSpec& g);
 

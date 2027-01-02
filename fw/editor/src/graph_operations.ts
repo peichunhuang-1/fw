@@ -60,6 +60,7 @@ export type GraphOperation =
   | { op: "set_group_blocks"; group: string; blocks: string[] }
   | { op: "set_group"; group: string; key: string; value: Text }
   | { op: "set_sim_time"; on: boolean }
+  | { op: "set_graph"; key: "mode"; value: Text }
   | { op: "set_sim"; key: "mode" | "step_timeout"; value: Text }
   | { op: "add_robot"; kind: string; name?: string; path?: Text; instance?: Text; sim_mode?: Text }
   | { op: "replace_robot"; kind: string; path?: Text; instance?: Text }

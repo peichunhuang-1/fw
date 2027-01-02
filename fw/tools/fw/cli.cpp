@@ -10,7 +10,7 @@ void print_all(const char* prefix, const std::vector<std::string>& lines) {
 
 std::string project_root_from(const fs::path& start) {
     std::error_code ec;
-    for (fs::path d = fs::absolute(start, ec).lexically_normal();; d = d.parent_path()) {
+    for (fs::path d = fw::internal::folder_path(start);; d = d.parent_path()) {
         if (fs::exists(d / "package.xml", ec)) return d.string();
         if (d == d.root_path() || d.empty()) return {};
     }

@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -38,6 +40,7 @@
 #include "fw/ros/msgs/image.hpp"
 #endif
 
+#include "../src/text.hpp"
 #include "box_test.hpp"
 #include "check.hpp"
 #include "fw/fw.hpp"
@@ -254,6 +257,66 @@ TEST_CASE(sim_world_of_another_ros_distribution_says_what_to_do) {
     CHECK(why.find(": start the world with ROS ") != std::string::npos);
     const auto none = fw::ros::check_world(R"({"proto": 1, "op": "world"})", g);
     CHECK(none.find("the world runs on ROS (none)") == 0);
+}
+
+// The robot the graph was written for and the one the world loaded are the same one, or the box does not start
+TEST_CASE(sim_world_with_another_robot_of_the_same_name_is_refused) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("fw_same_robot_" + std::to_string(::getpid()));
+    const fs::path mine = dir / "project" / "rover", shared = dir / "assets" / "robots" / "rover";
+    fs::remove_all(dir);
+    fs::create_directories(mine);
+    fs::create_directories(shared);
+    auto write = [](const fs::path& p, const std::string& text) { std::ofstream(p / "robot.yaml") << text; };
+    auto rover = [](const std::string& rate) {
+        return "fw_robot: 1\nname: rover\nsensors:\n  imu: { kind: imu, frame: imu_link, rate: " + rate + " }\n";
+    };
+    const char* ros = std::getenv("ROS_DISTRO");  // what fw is built for, in the shell its tests run in
+    const std::string distro = ros ? ros : "";
+    // The world's message: what it loaded as proto_minor 3 says it, or the folder it read it from, or neither
+    auto world = [&](const std::string& more) {
+        return R"({"proto": 1, "op": "world", "ros_distro": ")" + distro +
+               R"(", "instances": [{"ns": "r1", "robot": "rover", "fw_robot": 1, "sensors": {"imu": {"kind": "imu"}})" +
+               more + "}]}";
+    };
+    auto text = [](const std::string& yaml) { return ", \"robot_text\": " + fw::internal::json_string(yaml); };
+    const std::string folder = R"(, "robot_dir": "/robots/rover")";
+    auto graph = [&](bool with_path) {
+        fw::GraphSpec g;
+        g.sim = fw::SimSpec{};
+        fw::GraphSpec::Robot r;
+        r.name = r.kind = "rover";
+        r.described = true;
+        if (with_path) r.file = (mine / "robot.yaml").string();
+        g.robots.push_back(r);
+        return g;
+    };
+    auto check = [&](const std::string& message, bool with_path = true) {
+        auto g = graph(with_path);
+        return fw::ros::check_world(message, g);
+    };
+    ::setenv("FW_ASSETS_DIR", (dir / "assets").c_str(), 1);
+    write(mine, rover("50"));
+    write(shared, rover("200"));
+
+    const std::string why = check(world(text(rover("200"))));
+    CHECK(why.find("the world's 'r1' is not the robot of " + (mine / "robot.yaml").string() +
+                   ": sensors.imu.rate is 50 in the file, 200 in the world. Make them the same: fw robots sync rover "
+                   "--to-shared") == 0);
+    CHECK(check(world(text("# the same\n" + rover("50.0")))).empty());
+    CHECK(check(world(text("a: [")) + "").find("cannot be compared with") != std::string::npos);
+    // An older world: the file it read
+    CHECK(check(world(folder)).find("sensors.imu.rate is 50 in the file, 200 in the world") != std::string::npos);
+    CHECK(check(world("")).empty());                         // neither: nothing to compare
+    CHECK(check(world(text(rover("200"))), false).empty());  // named only: the world says what the robot is
+
+    // The shared robot is the graph's by now, and the world has the one from before
+    write(shared, rover("50"));
+    CHECK(check(world(folder)).empty());
+    CHECK(check(world(text(rover("200")) + folder)).find("The world loaded it before its robot.yaml changed: reload") !=
+          std::string::npos);
+    ::unsetenv("FW_ASSETS_DIR");
+    fs::remove_all(dir);
 }
 
 TEST_CASE(envelope_layout_matches_rosidl) {

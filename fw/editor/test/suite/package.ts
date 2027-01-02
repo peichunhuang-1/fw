@@ -20,7 +20,13 @@ export const manifestBlock = (name: string, kind: string, more: object = {}): ob
   ...more,
 });
 
-export function installPackage(prefix: string, name: string, blocks: object[], params: object[] = []) {
+export function installPackage(
+  prefix: string,
+  name: string,
+  blocks: object[],
+  params: object[] = [],
+  types: object[] = [],
+) {
   const sample = path.join(process.env.FW_TEST_SAMPLE!, "share/fw_sample/fw_manifest.json");
   const { abi } = JSON.parse(fs.readFileSync(sample, "utf8")) as { abi: unknown };
   const index = path.join(prefix, "share", "ament_index", "resource_index", "fw_blocks", name);
@@ -30,7 +36,7 @@ export function installPackage(prefix: string, name: string, blocks: object[], p
   fs.writeFileSync(index, "");
   fs.writeFileSync(
     manifest,
-    JSON.stringify({ fw_manifest: 1, package: name, abi, libraries: [], types: [], blocks, params }),
+    JSON.stringify({ fw_manifest: 1, package: name, abi, libraries: [], types, blocks, params }),
   );
   const remove = () => {
     fs.rmSync(share, { recursive: true, force: true });

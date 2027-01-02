@@ -344,6 +344,31 @@ try:
         r.returncode == 1 and "cannot run in it: the world has no robot 'r9'" in r.stdout,
         f"fw sim world --instance: {r.stdout}",
     )
+    # The project's own robot, of the same name and not the one the world loaded: no box starts, until it is synced
+    own = os.path.join(project, "robots", "rover")
+    shutil.copytree(robot, own)
+    yaml_file = pathlib.Path(own, "robot.yaml")
+    yaml_file.write_text(yaml_file.read_text().replace("frame: imu_link,   rate: 200", "frame: imu_old, rate: 50"))
+    shutil.copytree(robot, os.path.join(scratch, "assets", "robots", "rover"))
+    own_env = {**env, "FW_ASSETS_DIR": os.path.join(scratch, "assets")}
+    own_graph = os.path.join(project, "graphs", "own.graph.yaml")
+    pathlib.Path(own_graph).write_text(
+        pathlib.Path(graph).read_text().replace(robots, "robots:\n  rover: { kind: rover, path: ../robots/rover }")
+    )
+    why = "sensors.imu.frame is imu_old in the file, imu_link in the world; sensors.imu.rate is 50 in the file, 200 in"
+    r = subprocess.run([a if a != graph else own_graph for a in box], capture_output=True, text=True, env=own_env)
+    check(
+        r.returncode != 0 and why in r.stdout + r.stderr and "fw robots sync rover --to-shared" in r.stdout + r.stderr,
+        f"a box of another robot of the same name does not start: {r.returncode} {(r.stdout + r.stderr)[-800:]}",
+    )
+    world_of = [fw, "sim", "world", own_graph]
+    r = subprocess.run(world_of, capture_output=True, text=True, env=own_env)
+    check(r.returncode == 1 and why in r.stdout, f"fw sim world, another robot: {r.returncode} {r.stdout}")
+    sync = [fw, "robots", "sync", "rover", "--from-shared", "--force", "--root", project]
+    r = subprocess.run(sync, capture_output=True, text=True, env=own_env)
+    check(r.returncode == 0, f"fw robots sync: {r.stdout} {r.stderr}")
+    r = subprocess.run(world_of, capture_output=True, text=True, env=own_env)
+    check(r.returncode == 0 and "can run in it, driving r1" in r.stdout, f"fw sim world, synced: {r.stdout}")
     proc = subprocess.Popen(box, env=env, stdout=open(box_log, "w"), stderr=subprocess.STDOUT, text=True)
     check(
         spin_until(lambda: got["speeds"] and got["imu"] and got["truth"], 30),

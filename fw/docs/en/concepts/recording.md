@@ -240,6 +240,8 @@ ros_distro: humble
 use_sim_time: true
 ```
 
+In fw editor, both are in the graph's own **Details**, with nothing selected.
+
 The end of data propagates step by step. The mcap driver calls `eos()` after reading the file; each block, once all of its `trigger` and `sync` upstreams have ended and it has processed the remaining data in its queues, calls its own `ON_EOS` and then passes the end signal downstream. `latest` connections take no part in this decision. With resources, writers' `ON_EOS` runs before readers', so readers see the final content in their `ON_EOS`. Behavior blocks work the same way, except that their outputs end before waiting for resources, so a tree reading a resource still ends when it sends data over a `trigger` connection to that resource's writer; see [Behavior trees](behavior-tree.md#after-eos). Once all blocks have ended, the boxes in `job` mode deactivate, clean up and exit their processes in turn.
 
 `nav_eval.graph.yaml` has no entry point for the `reset` ROS service. This is deliberate: ROS inputs and service entry points never end, so blocks connected to them can never end either. `fw check` warns when a graph with `mode: job` contains trigger sources that never end.

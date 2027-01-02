@@ -22,6 +22,7 @@ import {
   problemsAtPath,
   snakeCase,
   withLeaves,
+  withoutExample,
 } from "../shared/spec_model";
 import type {
   RobotHardwareCandidate,
@@ -711,10 +712,12 @@ function ValidatorCard({ ctx, derived }: { ctx: SpecContext; derived: SpecDerive
 
 function RobotImport({
   ctx,
+  isNew,
   robotHardware,
   onUpdateSpec,
 }: {
   ctx: SpecContext;
+  isNew: boolean;
   robotHardware: readonly RobotHardwareCandidate[];
   onUpdateSpec: Update;
 }) {
@@ -722,12 +725,18 @@ function RobotImport({
     const field = hardwareFieldFromRobotEntry(entry);
     return field ? [{ entry, field }] : [];
   });
-  const has = new Set(listOf(ctx.spec, "fields").map((f) => f.name));
+  const kept = (spec: Item) => {
+    const fields = listOf(spec, "fields");
+    return isNew
+      ? withoutExample(
+          fields,
+          offered.map((o) => o.field),
+        )
+      : fields;
+  };
+  const has = new Set(kept(ctx.spec).map((f) => f.name));
   const add = (fields: Item[]) =>
-    onUpdateSpec((prev) => ({
-      ...prev,
-      fields: [...listOf(prev, "fields"), ...fields.filter((f) => !has.has(f.name))],
-    }));
+    onUpdateSpec((prev) => ({ ...prev, fields: [...kept(prev), ...fields.filter((f) => !has.has(f.name))] }));
   if (offered.length === 0) return null;
   return (
     <Section
@@ -762,6 +771,7 @@ function RobotImport({
 
 export function TypeEditorStage({
   ctx,
+  isNew,
   derived,
   problems,
   packageName,
@@ -774,6 +784,7 @@ export function TypeEditorStage({
   onUpdateSpec,
 }: {
   ctx: SpecContext;
+  isNew: boolean; // in no file yet
   derived: SpecDerived | null;
   problems: readonly SpecProblem[];
   packageName: string;
@@ -809,7 +820,7 @@ export function TypeEditorStage({
           )}
         </div>
       )}
-      {kind === "hardware" && <RobotImport {...{ ctx, robotHardware, onUpdateSpec }} />}
+      {kind === "hardware" && <RobotImport {...{ ctx, isNew, robotHardware, onUpdateSpec }} />}
       {["type", "params", "hardware", "msg"].includes(kind) && table("Fields", "fields")}
       {kind === "service" && table("Request", "request")}
       {kind === "service" && table("Response", "response")}

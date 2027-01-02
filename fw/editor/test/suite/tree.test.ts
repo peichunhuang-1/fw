@@ -809,6 +809,66 @@ root:
     assert.ok((await textOf(uri)).includes("blackboard: {}"), "the last key leaves an empty map");
   });
 
+  test("a constant that can only be one of a few is chosen: an enum's names, true or false", async () => {
+    const side = { name: "side", type: "side_pkg/Side" },
+      on = { name: "on", type: "fw/bool" };
+    const installed = installPackage(
+      path.join(root, "opt"),
+      "side_pkg",
+      [manifestBlock("on_side", "algorithm", { bt_kind: "condition", inputs: [side, on] })],
+      [],
+      [{ name: "side_pkg/Side", wire: null, stamped: false, enum: ["ABOVE", "BELOW"] }],
+    );
+    try {
+      const { uri, session } = await dataView(`version: 1
+blackboard:
+  flag: { type: fw/bool, init: false }
+root:
+  Sequence:
+    children:
+      - on_side: {}
+      - on_side: { name: wrong, side: LEFT }
+`);
+      assert.equal(await session.probe({ action: "click", selector: node("0") }), true);
+      await openDetails(session);
+      const constant = async (port: string, offers: string[], value: string) => {
+        await until(
+          `${port}'s menu`,
+          () => count(session, `#field-port-${port}`),
+          (n) => n === 1,
+        );
+        await session.probe({ action: "select", selector: `#field-port-${port}`, value: "=" });
+        await until(
+          `the values of ${port}`,
+          () => session.probe({ action: "texts", selector: `select#field-const-${port} option` }),
+          (t) => JSON.stringify(t) === JSON.stringify(["(choose one)", ...offers]),
+        );
+        await session.probe({ action: "select", selector: `#field-const-${port}`, value });
+        await editedTo(uri, (t) => t.includes(`${port}: ${value}`));
+      };
+      await constant("side", ["ABOVE", "BELOW"], "BELOW");
+      await constant("on", ["true", "false"], "true");
+      // What the file says stays shown, and says what is wrong with it
+      await session.probe({ action: "click", selector: node("1") });
+      await until(
+        "a value the type does not have",
+        () => session.probe({ action: "texts", selector: "#field-const-side option" }),
+        (t) => String(t) === "(choose one),ABOVE,BELOW,LEFT: not a value of side_pkg/Side",
+      );
+      // A key's init
+      await session.probe({ action: "click", selector: node("key:flag") });
+      await until(
+        "the init",
+        () => session.probe({ action: "value", selector: "select#field-key-init" }),
+        (v) => v === "false",
+      );
+      await session.probe({ action: "select", selector: "#field-key-init", value: "true" });
+      await editedTo(uri, (t) => t.includes("flag: { type: fw/bool, init: true }"));
+    } finally {
+      installed.remove();
+    }
+  });
+
   test("a port's menu in its node's panel: a constant, a key, a new key; then + input makes that key an input", async () => {
     const { uri, session } = await dataView(DATA_TREE);
     assert.equal(await session.probe({ action: "click", selector: node("1") }), true);

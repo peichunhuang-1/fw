@@ -88,6 +88,7 @@ test("sim: the world node, the blocks' bindings and targets, and a block only in
       inRobots: true,
       none: false,
       hardware: null,
+      shared: null,
       x: 900,
       y: 10,
     },

@@ -101,12 +101,17 @@ function stripJsoncComments(text: string): string {
   return out;
 }
 
-/** The project's devcontainer.json does not mount the fixed robots root yet (fw robots migrate does it); null: none. */
+/** The project's devcontainer.json does not mount the fixed robots root as fw at the target version has it (fw robots
+ *  migrate does it): not at all, or read-only, where fw robots sync cannot write; null: there is no such file. */
 export function needsRobotsMigrate(devcontainerText: string | null, target: string): boolean {
-  if (devcontainerText === null || stripJsoncComments(devcontainerText).includes(".local/share/fw/assets/robots"))
-    return false;
+  if (devcontainerText === null) return false;
+  const mount = /"[^"]*\.local\/share\/fw\/assets\/robots,target=[^"]*"/.exec(
+    stripJsoncComments(devcontainerText),
+  )?.[0];
+  const since = mount === undefined ? 3 : 4; // fw 0.3 has the fixed root, fw 0.4 writes to it
+  if (mount !== undefined && !/,(readonly|ro)\b/.test(mount)) return false;
   const tag = parseSemver(imageTag(target));
-  return tag === null || tag.major > 0 || tag.minor >= 3; // fw 0.3 has the fixed root; a local build: likely
+  return tag === null || tag.major > 0 || tag.minor >= since; // a local build: likely
 }
 
 /** The fw graph editor's id: before fw 0.3 it was installed on the host too; now it runs in the dev container. */

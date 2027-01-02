@@ -1142,6 +1142,25 @@ std::string set_sim_time(const std::string& text, const Arguments& a) {
     return place(d, {}, "use_sim_time: true");
 }
 
+// A setting of the graph itself. What it is without is taken out rather than written, as use_sim_time's is
+std::string set_graph(const std::string& text, const Arguments& a) {
+    const auto key = a.need("key");
+    if (key != "mode") fail("of the graph itself mode is set here, not '" + key + "'");
+    const auto value = a.text("value");
+    if (value && *value != "service" && *value != "job") fail("mode: is service or job, not '" + *value + "'");
+    const Doc d(text);
+    const Pair* at = pair_of(d.root(), key);
+    const auto now = at ? scalar_string(&at->value) : std::nullopt;
+    if (!value || *value == "service") return at && now != value ? drop(d, *d.root(), nullptr, *at) : text;
+    if (at) {
+        if (!now) fail(key + ": is not a single value: change it in the text");
+        return replace(d, at->value, *value);
+    }
+    const auto line = key + ": " + *value;
+    if (const auto out = after_key(d, {"use_sim_time", "ros_distro", "version"}, line)) return *out;
+    return place(d, {}, line);
+}
+
 // The world's settings: sim: mode or step_timeout, in place, added, or taken out. A new sim: goes after robots:, as the
 // guide writes it. A sim: left with nothing goes too when a block bound to the world still gives the graph its sim
 // target; else it stays as sim: {}, which does
@@ -1503,6 +1522,10 @@ const std::vector<Operation>& operations() {
          "a setting of a group",
          set_group},
         {"set_sim_time", {{"on", Kind::flag, false, "true unless given"}}, "use_sim_time:", set_sim_time},
+        {"set_graph",
+         {{"key", Kind::text, true, "mode"}, {"value", Kind::text, false, "service or job; empty: taken out"}},
+         "a setting of the graph itself",
+         set_graph},
         {"set_sim",
          {{"key", Kind::text, true, "mode or step_timeout"}, {"value", Kind::text, false, "empty: taken out"}},
          "a setting of the simulated world",

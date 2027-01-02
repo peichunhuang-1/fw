@@ -12,9 +12,9 @@
     "--cap-add=SYS_NICE",
     "--ulimit=rtprio=99"
   ],
-  // Shared robot repositories (plan 2026-12-20): read-only at @ROBOTS@ in fw; managed by fw_sim on the host.
+  // The robots this machine's projects and simulated worlds share, at @ROBOTS@; fw writes there only in fw robots sync.
   "mounts": [
-    "source=${localEnv:HOME}/@HOST_ASSETS@/robots,target=@ROBOTS@,type=bind,readonly"
+    "source=${localEnv:HOME}/@HOST_ASSETS@/robots,target=@ROBOTS@,type=bind"
   ],
   "customizations": { "vscode": { "extensions": ["/usr/local/share/fw/fw-editor.vsix", "/usr/local/share/fw/fw-viewer.vsix", "llvm-vs-code-extensions.vscode-clangd", "anthropic.claude-code"] } }
 }

@@ -88,6 +88,7 @@ export interface Manifest {
   // to an input whose type decodes from it, as fw check's sim target does
   wires?: Map<string, string>;
   stamped?: Map<string, boolean>; // of each of those types: it has a header at the top
+  enums?: Map<string, string[]>; // the FW_ENUM types, each with its names as they are declared
   validators?: Map<string, string>; // the functions a file resource can name (validate:), each with its package
 }
 
@@ -124,7 +125,7 @@ export function readManifest(stdout: string): Manifest | string {
       package: string;
       blocks: ManifestBlock[];
       params?: ParamsSchema[];
-      types?: { name: string; wire: string | null; stamped?: boolean }[];
+      types?: { name: string; wire: string | null; stamped?: boolean; enum?: string[] | null }[];
       libraries?: { validators?: string[] }[];
     }[];
     builtin?: ManifestBlock[];
@@ -154,6 +155,7 @@ export function readManifest(stdout: string): Manifest | string {
   const params = new Map<string, ParamsSchema>();
   const wires = new Map<string, string>();
   const stamped = new Map<string, boolean>();
+  const enums = new Map<string, string[]>();
   const validators = new Map<string, string>();
   for (const p of doc.packages) {
     read(p.package, p.blocks);
@@ -161,6 +163,7 @@ export function readManifest(stdout: string): Manifest | string {
     for (const t of Array.isArray(p.types) ? p.types : []) {
       if (t.wire && !wires.has(t.name)) wires.set(t.name, t.wire);
       if (typeof t.stamped === "boolean" && !stamped.has(t.name)) stamped.set(t.name, t.stamped);
+      if (Array.isArray(t.enum) && !enums.has(t.name)) enums.set(t.name, t.enum);
     }
     for (const l of Array.isArray(p.libraries) ? p.libraries : [])
       for (const v of l.validators ?? []) if (!validators.has(v)) validators.set(v, p.package);
@@ -175,6 +178,7 @@ export function readManifest(stdout: string): Manifest | string {
     params,
     wires,
     stamped,
+    enums,
     validators,
   };
 }

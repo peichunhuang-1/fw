@@ -1115,7 +1115,7 @@ boxes:
     const offered: string[][] = [];
     second.session.pick = async (_title: string, choices: { value: string }[]) => {
       offered.push(choices.map((c) => c.value));
-      return choices[0]!.value as never;
+      return (choices.find((c) => c.value === "root:rover") ?? choices[0]!).value as never;
     };
     // The robot's list shows at once and takes the running world's robots below it as they come: here, with all of it
     second.session.pickSoon = async (title, now, later) => second.session.pick(title, [...now, ...(await later)]);
@@ -1125,7 +1125,7 @@ boxes:
     await until("robots: in the file", doc2, (t) =>
       t.includes(`rover: { kind: rover, path: ${path.join(robots, "rover")} }`),
     );
-    assert.deepEqual(offered[0], ["root:rover", "\0file"]);
+    assert.deepEqual(offered[0], ["own:robots/rover", "root:rover", "\0file"]);
     await until("the sim block", doc2, (t) => /\{ sim: \{ \w+: [\w/]+ \}, targets: \[sim\] \}/.test(t));
     assert.ok(
       offered[1]!.includes("imu") && !offered[1]!.includes("wheels"),
@@ -1153,6 +1153,170 @@ boxes:
       if (had) fs.renameSync(robotsHere + ".away", robotsHere);
     }
     assert.deepEqual(starts, [path.join(root, "graphs"), robotsHere]);
+  });
+
+  // The project's own robot and the shared one of its name: chosen in Add robot…, the difference on the node and in its
+  // details, the problem that leads there, and one copied over the other, each way, only once it is agreed to
+  test("the shared robot: where the graph's differs, and the two made the same", async () => {
+    const assets = path.join(process.env.FW_TEST_SCRATCH!, "assets"); // outside the workspace, as it is for everyone
+    const own = path.join(root, "robots", "syncer"),
+      shared = path.join(assets, "robots", "syncer");
+    const robotYaml = (rate: number) =>
+      `fw_robot: 1\nname: syncer\nsensors:\n  imu: { kind: imu, frame: imu_link, rate: ${rate} }\n`;
+    fs.mkdirSync(own, { recursive: true });
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(own, "robot.yaml"), robotYaml(200));
+    fs.writeFileSync(path.join(shared, "robot.yaml"), robotYaml(100));
+    const setup = fs.readFileSync(setupScript, "utf8");
+    fs.writeFileSync(setupScript, `${setup}export FW_ASSETS_DIR="${assets}"\n`);
+    try {
+      const { uri, session } = await open(`version: 1
+ros_distro: humble
+boxes:
+  ctl:
+    blocks:
+      imu: { driver: imu_serial, sim: { imu: imu } }
+`);
+      const doc = () => vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())!.getText();
+      // Add robot… has the project's own, at once, and what it is to the shared one when fw has said it
+      let rows: { value: string; description?: string }[] = [];
+      session.pickSoon = async (_title, now, ...later) => {
+        rows = [...now, ...(await Promise.all(later)).flat()];
+        return "own:robots/syncer" as never;
+      };
+      await until(
+        "the project's environment",
+        async () => {
+          await session.addRobot();
+          return rows.filter((r) => r.value === "own:robots/syncer").map((r) => r.description);
+        },
+        (d) => d.length === 2,
+      );
+      assert.deepEqual(
+        rows.filter((r) => r.value === "own:robots/syncer").map((r) => r.description),
+        ["robots/syncer: this project's", "robots/syncer: this project's, 1 difference from the shared robot"],
+      );
+      await until("robots: in the file", doc, (t) => t.includes("syncer: { kind: syncer, path: ../robots/syncer }"));
+
+      // On Sim the node says it; a click on that opens the details, with the difference
+      await clickWhenThere(session, "#target-switch-sim");
+      const state = () =>
+        count(session, "#robot-shared").then((n) =>
+          n === 1 ? session.probe({ action: "text", selector: "#robot-shared" }) : "",
+        );
+      await until("the difference on the node", state, (t) => t === "1 difference from the shared robot");
+      // Its problem leads to the robot's details, folded until then, with each difference
+      const row = '[data-difference="sensors.imu.rate"]';
+      assert.equal(await count(session, row), 0);
+      await clickWhenThere(session, "#problems-button");
+      await clickWhenThere(session, "#problems-list .problem-warning");
+      await until(
+        "the difference in the details",
+        () => count(session, row),
+        (n) => n === 1,
+      );
+      assert.match(String(await session.probe({ action: "text", selector: row })), /this project200shared100$/);
+
+      // Refused: nothing is written
+      const asked: { message: string; detail: string }[] = [];
+      session.confirmFiles = async (q) => (asked.push(q), false);
+      await clickWhenThere(session, "#robot-to-shared");
+      await until(
+        "the question",
+        () => asked.length,
+        (n) => n === 1,
+      );
+      assert.match(asked[0]!.message, /^Copy 1 file of this project's syncer over the shared one\?$/);
+      assert.match(asked[0]!.detail, /robot\.yaml/);
+      assert.equal(fs.readFileSync(path.join(shared, "robot.yaml"), "utf8"), robotYaml(100));
+
+      // Agreed to, and again for what is committed nowhere: written, and the node says so
+      asked.length = 0;
+      session.confirmFiles = async (q) => (asked.push(q), true);
+      const said: string[] = [];
+      session.tell = (m) => void said.push(m);
+      await until("the sync", () => session.syncRobot("shared"));
+      assert.equal(asked.length, 2);
+      assert.match(asked[1]!.message, /would be lost/);
+      assert.equal(fs.readFileSync(path.join(shared, "robot.yaml"), "utf8"), robotYaml(200));
+      assert.match(said.at(-1)!, /Copied 1 file/);
+      await until("the same now", state, (t) => t === "same as the shared robot");
+
+      // The shared one changes outside the editor (fw sim): seen, and taken over the project's
+      fs.writeFileSync(path.join(shared, "robot.yaml"), robotYaml(50));
+      await until("seen again", state, (t) => t === "1 difference from the shared robot");
+      assert.ok(await session.syncRobot("project"));
+      assert.equal(fs.readFileSync(path.join(own, "robot.yaml"), "utf8"), robotYaml(50));
+      await until("the same again", state, (t) => t === "same as the shared robot");
+
+      // A robot.yaml saved in VS Code, and one with changes that are not saved: nothing is copied from under it
+      const yaml = await vscode.workspace.openTextDocument(path.join(own, "robot.yaml"));
+      const write = async (rate: number) => {
+        const e = new vscode.WorkspaceEdit();
+        e.replace(yaml.uri, new vscode.Range(0, 0, yaml.lineCount, 0), robotYaml(rate));
+        await vscode.workspace.applyEdit(e);
+      };
+      await write(25);
+      await yaml.save();
+      await until("the saved robot.yaml checked", state, (t) => t === "1 difference from the shared robot");
+      await write(30);
+      assert.equal(await session.syncRobot("shared"), false);
+      await yaml.save();
+      assert.equal(fs.readFileSync(path.join(shared, "robot.yaml"), "utf8"), robotYaml(50));
+    } finally {
+      fs.writeFileSync(setupScript, setup);
+    }
+  });
+
+  // A robot the shared folder does not have yet, shared from its details; and a graph on the shared robot itself, which
+  // is copied into a project that has none of that name
+  test("the shared robot: one not shared yet, and the shared one copied into the project", async () => {
+    const assets = path.join(process.env.FW_TEST_SCRATCH!, "assets_new");
+    const shared = path.join(assets, "robots", "newbie"),
+      own = path.join(root, "robots", "newbie");
+    fs.mkdirSync(path.join(assets, "robots"), { recursive: true });
+    fs.mkdirSync(own, { recursive: true });
+    fs.writeFileSync(path.join(own, "robot.yaml"), "fw_robot: 1\nname: newbie\n");
+    const setup = fs.readFileSync(setupScript, "utf8");
+    fs.writeFileSync(setupScript, `${setup}export FW_ASSETS_DIR="${assets}"\n`);
+    const graph = (folder: string) =>
+      `version: 1\nros_distro: humble\nrobots:\n  newbie: { kind: newbie, path: ${folder} }\n` +
+      "boxes:\n  ctl:\n    blocks:\n      go: { algorithm: GoAhead }\n";
+    const robotDetails = async (session: GraphSession, state: string) => {
+      await openDetails(session);
+      await until("the robot node", async () => {
+        await session.probe({ action: "click", selector: ".world .block-name" });
+        return count(session, `#details-shared-robot[data-shared="${state}"]`);
+      });
+    };
+    try {
+      const first = await open(graph("../robots/newbie"));
+      await robotDetails(first.session, "not_shared");
+      assert.equal(await count(first.session, "#robot-from-shared:disabled"), 1);
+      const asked: string[] = [];
+      first.session.confirmFiles = async (q) => (asked.push(q.message), true);
+      await clickWhenThere(first.session, "#robot-to-shared");
+      await until(
+        "the same once shared",
+        () => count(first.session, '#details-shared-robot[data-shared="same"]'),
+        (n) => n === 1,
+      );
+      assert.deepEqual(asked, ["Copy this project's newbie (1 file) into the shared robots?"]);
+      assert.ok(fs.existsSync(path.join(shared, ".git")));
+
+      fs.renameSync(own, path.join(assets, "away")); // out of robots/: the project has none of that name
+      const second = await open(graph(shared));
+      await robotDetails(second.session, "shared");
+      assert.equal(await count(second.session, "#robot-to-shared"), 0);
+      asked.length = 0;
+      second.session.confirmFiles = async (q) => (asked.push(q.message), true);
+      await clickWhenThere(second.session, "#robot-from-shared");
+      await until("the project's own", () => fs.existsSync(path.join(own, "robot.yaml")));
+      assert.deepEqual(asked, ["Copy the shared newbie (1 file) into this project?"]);
+      assert.ok(!fs.existsSync(path.join(own, ".git")));
+    } finally {
+      fs.writeFileSync(setupScript, setup);
+    }
   });
 
   // The robot's hardware mapped on the canvas, not in the text: a field whose name the robot
@@ -1372,12 +1536,18 @@ boxes:
           (n) => n === 1,
         );
         await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "Chassis" });
-        // Remove starter wheel_radius field so we import robot.yaml's mm-unit wheel_radius, has_brake, and gears list cleanly!
-        await sp1.probe({
-          action: "click",
-          selector: '[data-testid="row-fields-0"] td.se-table-act button:last-child',
-        });
+        // The example field gives way to robot.yaml's, whose wheel_radius is in mm
         await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-wheel_radius"]' });
+        await until(
+          "robot.yaml's wheel_radius alone",
+          async () => ({
+            rows: await sp1.probe({ action: "count", selector: '[data-testid^="row-fields-"]' }),
+            unit: String(
+              await sp1.probe({ action: "text", selector: '[data-testid="cell-fields-0-unit"] .se-combo-trigger' }),
+            ),
+          }),
+          (s) => s.rows === 1 && s.unit.startsWith("mm"),
+        );
         await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-has_brake"]' });
         await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-gears"]' });
         await waitCreateReady(sp1, "std::vector<double> gears");

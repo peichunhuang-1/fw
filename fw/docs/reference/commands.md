@@ -17,6 +17,10 @@ fw help [<command>]                             顯示指令說明（任何指�
 fw skill [--update]                             這個 fw 版本的 Claude Code skill；--update 寫入專案
 fw robots root|list|migrate [--json] [--root <project>]
                                                 查看固定 robot 根目錄（~/.local/share/fw/assets/robots → /robots）、列出可用機器人或升級舊 devcontainer.json
+fw robots diff [<robot>] [--json] [--root <project>]
+                                                專案自己的機器人和共用的那一台是否相同，不同在哪
+fw robots sync <robot> --to-shared|--from-shared [--dry-run] [--force] [--json] [--root <project>]
+                                                把機器人的資料夾從專案複製到共用資料夾，或反過來
 fw scaffold <name> --kind algorithm|driver|device|bt_action|bt_stateful|bt_condition
             [--input p=T[:trigger|latest|sync]] [--output p=T[:device]] [--inout p=T]
             [--resource p=T[:read|write]] [--period <n>ns|us|ms|s] [--class]
@@ -143,7 +147,14 @@ fw tree edit graphs/trees/patrol.tree.yaml move_node node=GoTo parent=main index
 - 節點和鍵擁有自己行上的註解，以及緊接在上方的註解行：移動時跟著走，刪除時一起刪除。寫成 `{ }` 的節點要加入或拿掉子節點時，先展開成多行，子節點的寫法不變。
 - 改鍵的名稱時，宣告它的地方和每個用到它的節點一起改。內建節點必須有的鍵（例如 `SkipUnlessUpdated` 的 `entry`）不能拿掉，要先接到別的鍵。
 
-`fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡唯讀掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態，以及因為種類不認得而略過的感測器與致動器。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效（[模擬](../concepts/sim.md#機器人與世界)）。
+`fw robots root [--json]` 顯示固定 robot 根目錄的路徑與掛載狀態（主機 `~/.local/share/fw/assets/robots`，在 dev container 裡掛載於 `/robots`，由 `fw_sim` 管理）。`fw robots list [--json]` 列出目前 `/robots` 下可用的機器人與其驗證／git 狀態，以及因為種類不認得而略過的感測器與致動器；最後是專案自己的機器人（`robots/<name>/`）和共用的是否相同。`fw robots migrate` 將舊專案的 `.devcontainer/devcontainer.json` 更新為固定根目錄掛載，Rebuild Container 後生效；fw 0.3 寫的唯讀掛載也改成可寫，`fw robots sync` 才寫得進去（[模擬](../concepts/sim.md#機器人與世界)）。
+
+`fw robots diff` 與 `fw robots sync` 的 `<robot>` 是機器人的名字，或它在專案裡的資料夾（`robots/rover`）；不寫就是專案的每一台。怎樣算同一台見[模擬](../concepts/sim.md#兩邊是同一台機器人)。
+
+- `fw robots diff` 列出每一處不同的路徑，和專案、共用各自的值，再列出不完全相同的檔案（mesh、註解）。全部相同時結束碼是 0；有一台不同、還沒共用或比不了時是 1。
+- `fw robots sync` 複製整個資料夾，不碰 `.git`、`.gitattributes` 與 `.gitignore`，也不刪檔案；目標多出來的檔案只列出來。`--dry-run` 只列出會寫哪些檔案。
+- 會蓋掉的內容沒有 commit、也不是之前同步寫的，就不做，並列出是哪些檔案；`--force` 照樣蓋過去。
+- `--to-shared` 時共用資料夾還沒有這台，就建立它，並成為一個 git repository；已經有時，改動留在那裡，由你在 fw sim 裡 commit。已經開著的世界要在 fw sim 裡 Reload 這台機器人。大型的 mesh 要放 Git LFS 時，第一次改用 fw sim 的 Import。
 
 `fw spec` 與 `fw scaffold --spec` 讀寫 spec：以 JSON 描述 `fw scaffold` 要產生的東西（fw_spec 1.3）。旗標能說的它都能說，旗標說不了的 handler 與選項它也能說；編輯器與 Claude Code 都用它，完整的寫法見 [spec](spec.md)。讀的時候很嚴格：不認得的鍵、用在別的 kind 的鍵都是錯誤，不會默默略過。`fw spec schema` 列出每種 kind 的鍵；`--json` 輸出 JSON Schema。`fw spec check` 從 stdin 讀一份 spec（加 `--stdin-files` 時讀 `{"spec": {...}, "files": {<路徑>: <內容>}}`），說明 `fw scaffold --spec` 會不會寫它：會的話列出 fw 讀到的 spec 與它推導出的東西（形式、是不是致動者、要寫的檔與其完整預覽 `files`、需要的 ROS 套件、每個函式的簽名、class 每個 handler 對每個埠可以勾的格，以及 block 建置後在 manifest 裡的那一筆）；不會的話指出第一個問題在 spec 的哪裡（JSON pointer）與原因。會寫出 `TODO_` 的地方（沒給的角色、存取方式或型別、沒有東西啟動的 function、fw 叫不出名字的型別），以及找不到標頭的型別寫法、`fw types` 沒列出的 `.msg`，只給 warning，`fw scaffold --spec` 仍會寫檔。它不寫任何檔，有錯誤時結束碼為 1。`fw scaffold --spec` 加 `--json` 時改輸出 `{"wrote": [...], "added": [...], "left": [...]}`。
 

@@ -41,6 +41,9 @@ graphs = os.path.join(project, "graphs")
 os.makedirs(graphs)
 pathlib.Path(project, "package.xml").write_text("<package/>")
 shutil.copytree(os.path.join(fixtures, "rover"), os.path.join(graphs, "rover"))
+# This machine's shared robots are not the fixtures': none
+env["FW_ASSETS_DIR"] = os.path.join(graphs, "assets")
+os.makedirs(os.path.join(graphs, "assets", "robots"))
 
 
 def relative(v):

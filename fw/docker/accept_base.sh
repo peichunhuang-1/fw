@@ -1,7 +1,7 @@
 #!/bin/bash
 # Acceptance of the base image, from the host: docker run <image> fw new as this user, the project's own thin
 # Dockerfile, and in it, with the runArgs and mounts of its devcontainer.json as the user it names (its initializeCommand
-# first, with a home of its own): colcon build, fw check, both example graphs, the read-only /robots.
+# first, with a home of its own): colcon build, fw check, both example graphs, the shared /robots.
 #   docker/accept_base.sh [image]        default: fw-humble:<version>
 # ACCEPT_FROM: an earlier release's image, for the upgrade instead of a new project (docs/guides/upgrade-fw.md): it makes
 # and builds the project, then the image under test takes it over (FROM, fw robots migrate, a clean build), e.g.
@@ -18,7 +18,7 @@ HOST_GID=${ACCEPT_GID:-$(id -g)}
 # The image may be another architecture than this Docker's (amd64 on an arm64 Mac): build and run as its own, or
 # BuildKit looks for this machine's architecture of FROM fw-humble:<version> and goes to Docker Hub for it
 PLATFORM=linux/$(docker image inspect --format '{{.Architecture}}' "$IMAGE")
-trap 'docker run --rm --user root -v "$WORK:/w" "$IMAGE" rm -rf /w/demo /w/own >/dev/null 2>&1; rm -rf "$WORK"; docker rmi "$THIN" "$THIN-uid" >/dev/null 2>&1 || true' EXIT
+trap 'docker run --rm --user root -v "$WORK:/w" "$IMAGE" rm -rf /w/demo /w/own /w/home >/dev/null 2>&1; rm -rf "$WORK"; docker rmi "$THIN" "$THIN-uid" >/dev/null 2>&1 || true' EXIT
 step() { echo "== $*"; }
 
 MAKER=${ACCEPT_FROM:-$IMAGE}
@@ -126,16 +126,16 @@ case "$VSIX" in *fw-viewer.vsix*) ;; *)
     ;;
 esac
 
-step "the shared robots folder: devcontainer.json makes it on the host and mounts it read-only at /robots"
+step "the shared robots folder: devcontainer.json makes it on the host and mounts it at /robots"
 # As Dev Containers does, with a home of this run's own: initializeCommand on the host, then the mounts
 DC_KEY() { python3 -c "import json,re,sys; v=json.loads(re.sub(r'^\s*//.*$', '', open(sys.argv[1]).read(), flags=re.M)).get(sys.argv[2]); print(v if isinstance(v, str) else '\n'.join(v or []))" "$WORK/demo/.devcontainer/devcontainer.json" "$1"; }
 FAKE_HOME=$WORK/home
 INIT=$(DC_KEY initializeCommand)
 MOUNTS=$(DC_KEY mounts)
 # shellcheck disable=SC2016  # devcontainer.json's text
-grep -qx 'source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly' <<< "$MOUNTS" \
+grep -qx 'source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind' <<< "$MOUNTS" \
     || {
-        echo "devcontainer.json does not mount ~/.local/share/fw/assets/robots read-only at /robots: $MOUNTS"
+        echo "devcontainer.json does not mount ~/.local/share/fw/assets/robots at /robots: $MOUNTS"
         exit 1
     }
 mkdir -p "$FAKE_HOME"
@@ -147,6 +147,8 @@ for d in robots worlds; do [ -d "$FAKE_HOME/.local/share/fw/assets/$d" ] || {
     echo "initializeCommand did not make ~/.local/share/fw/assets/$d"
     exit 1
 }; done
+# Dev Containers gives the container's user this user's id; docker run does not, so others may write the folder here
+chmod o+rwx "$FAKE_HOME/.local/share/fw/assets/robots"
 MOUNT_ARGS=()
 while IFS= read -r m; do [ -n "$m" ] && MOUNT_ARGS+=(--mount "${m//\$\{localEnv:HOME\}/$FAKE_HOME}"); done <<< "$MOUNTS"
 

@@ -45,17 +45,13 @@ fw doctor | grep -E "RMW|ROS_DOMAIN_ID" | grep -i warning && {
     exit 1
 }
 
-step "the shared robots folder: /robots read-only, fw robots root and fw doctor see it"
+step "the shared robots folder: fw robots root and fw doctor see /robots, and fw robots sync writes there"
 [ -d /robots ] && [ -r /robots ] || {
     echo "/robots is not a readable folder"
     exit 1
 }
-touch /robots/.w 2> /dev/null && {
-    echo "/robots is writable"
-    exit 1
-}
 ROOT=$(fw robots root --json)
-if ! grep -q '"status":"mounted_ro"' <<< "$ROOT" || ! grep -q '"devcontainer":"fixed"' <<< "$ROOT"; then
+if ! grep -q '"status":"mounted_rw"' <<< "$ROOT" || ! grep -q '"devcontainer":"fixed"' <<< "$ROOT"; then
     echo "fw robots root: $ROOT"
     exit 1
 fi
@@ -67,6 +63,13 @@ grep -q "/robots is not mounted" /tmp/doctor.log && {
     cat /tmp/doctor.log
     exit 1
 }
+SYNC=$(mktemp -d) # a project of its own, so that the example's robots stay as fw new made them
+mkdir -p "$SYNC/robots/accept_rover"
+echo '<package format="3"><name>accept_sync</name></package>' > "$SYNC/package.xml"
+printf 'fw_robot: 1\nname: accept_rover\n' > "$SYNC/robots/accept_rover/robot.yaml"
+fw robots sync accept_rover --to-shared --root "$SYNC"
+fw robots diff accept_rover --root "$SYNC"
+cmp "$SYNC/robots/accept_rover/robot.yaml" /robots/accept_rover/robot.yaml
 
 step "fw check"
 fw check graphs/example.graph.yaml

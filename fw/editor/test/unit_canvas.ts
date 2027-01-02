@@ -14,7 +14,7 @@ import {
 import type { EdgeFocus } from "../webview/edge_focus";
 import { clickedLine, edgesInFocus, focusOf, lineAt } from "../webview/edge_focus";
 import { autoLayout } from "../webview/elk_layout";
-import { freeSpot, NEW_NODE } from "../webview/free_spot";
+import { asideOf, freeSpot, NEW_NODE } from "../webview/free_spot";
 import {
   bezel,
   clampScale,
@@ -620,4 +620,25 @@ test("a dropped node: centered on the pointer, or at the nearest place clear of 
     two.every((b) => clear(mid, b)),
     JSON.stringify(mid),
   );
+});
+
+test("a node that a box has grown over goes to the near side of it, clear of the others", () => {
+  const robot = { x: 0, y: 0, width: 200, height: 150 };
+  const meets = (at: { x: number; y: number }, b: typeof robot) =>
+    at.x < b.x + b.width && b.x < at.x + robot.width && at.y < b.y + b.height && b.y < at.y + robot.height;
+  // Beside it, or touching it: it stays
+  assert.equal(asideOf(robot, []), null);
+  assert.equal(asideOf(robot, [{ x: 200, y: 0, width: 500, height: 400 }]), null);
+  // Its left edge is over the node's right one: a little to the left, at the same height
+  const box = { x: 150, y: -50, width: 500, height: 400 };
+  const left = asideOf(robot, [box])!;
+  assert.ok(!meets(left, box) && left.x < 0 && left.x > -100 && Math.abs(left.y) < 1, JSON.stringify(left));
+  // Another box is at the left: not over that one either
+  const other = { x: -400, y: -50, width: 380, height: 400 };
+  const between = asideOf(robot, [box, other])!;
+  assert.ok(!meets(between, box) && !meets(between, other), JSON.stringify(between));
+  // In the middle of one with no near side
+  const wide = { x: -3000, y: -3000, width: 6000, height: 6000 };
+  const far = asideOf(robot, [wide])!;
+  assert.ok(!meets(far, wide) && far.x < -3000, JSON.stringify(far));
 });

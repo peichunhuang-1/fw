@@ -163,6 +163,16 @@ taps:
           g.taps[2].period == std::chrono::milliseconds(500) && g.taps[2].publish);
 }
 
+// The root is one text, however the graph's path was written: it goes in front of every file's path, and is compared
+TEST_CASE(project_root_of_a_path_with_dots) {
+    const Project p;
+    for (const char* name : {"./graphs/g.graph.yaml", "graphs/../graphs/g.graph.yaml", "graphs//g.graph.yaml"}) {
+        const auto r = fw::parse_graph_text("version: 1\nros_distro: humble\nboxes: { a: { blocks: {} } }\n",
+                                            p.path(name));
+        CHECK(r.graph && r.graph->project_root == p.root.string() && r.graph->runtime_root == p.root.string());
+    }
+}
+
 TEST_CASE(errors_carry_file_line_col) {
     Project p;
     const auto r = fw::parse_graph_text(R"(version: 1

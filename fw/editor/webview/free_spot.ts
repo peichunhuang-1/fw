@@ -12,8 +12,8 @@ const GAP = 16; // kept clear round each node
 const STEP = 20; // between the places tried
 const RINGS = 40; // so no farther than 800 from the pointer
 
-const hits = (a: Rect, b: Rect) =>
-  a.x < b.x + b.width + GAP && b.x < a.x + a.width + GAP && a.y < b.y + b.height + GAP && b.y < a.y + a.height + GAP;
+const hits = (a: Rect, b: Rect, gap = GAP) =>
+  a.x < b.x + b.width + gap && b.x < a.x + a.width + gap && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
 
 // The top-left of the new node
 export function freeSpot(
@@ -41,4 +41,14 @@ export function freeSpot(
     if (best) return { x: best.x, y: best.y };
   }
   return start;
+}
+
+// Where a node goes that something has grown over: the nearest place clear of all of it, to the left of everything when
+// there is none near. null: nothing is over it
+export function asideOf(node: Rect, over: Rect[]): { x: number; y: number } | null {
+  const covered = (r: Rect) => over.some((o) => hits(r, o, 0));
+  if (!covered(node)) return null;
+  const near = freeSpot({ x: node.x + node.width / 2, y: node.y + node.height / 2 }, node, over);
+  if (!covered({ ...node, ...near })) return near;
+  return { x: Math.min(...over.map((o) => o.x)) - GAP - node.width, y: node.y };
 }

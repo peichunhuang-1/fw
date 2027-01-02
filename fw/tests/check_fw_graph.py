@@ -226,6 +226,8 @@ COMMENT_CASES = [
     ([op("add_sim_block", box="sense", name="truth", port="pose", resource="truth/base_link")], []),
     ([op("set_sim_time", on=True)], []),
     ([op("set_sim_time", on=True), op("set_sim_time", on=False)], []),
+    ([op("set_graph", key="mode", value="job")], []),
+    ([op("set_graph", key="mode", value="job"), op("set_graph", key="mode", value="service")], []),
     ([op("set_queue", block="pid", port="x", depth=4, policy="drop_newest")], []),
     ([op("set_queue", block="gate", port="e", depth=4)], []),
     ([op("set_queue", block="gate", port="in", depth=2)], []),
@@ -287,6 +289,8 @@ for args, says in [
     (["connect", "a.o"], "a.o"),
     (["set_queue", "block=b", "port=i", "depth=many"], "whole number"),
     (["set_sim_time", "on=maybe"], "on"),
+    (["set_graph", "key=mode", "value=jobs"], "service or job"),
+    (["set_graph", "key=robots", "value=x"], "not 'robots'"),
     (["remove", "edges=a.o"], "a.o"),
 ]:
     r = run("edit", file, *args)

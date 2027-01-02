@@ -175,9 +175,9 @@ TEST_CASE(which_folder_a_run_writes_to) {
         Env data("XDG_DATA_HOME", t.path("data").c_str());
         CHECK(fw::resolve_runtime_dir(installed) == t.path("data/fw/my_nav"));
         Env dir("FW_RUNTIME_DIR", t.path("elsewhere/x/..").c_str());
-        CHECK(fw::resolve_runtime_dir(installed) == t.path("elsewhere/"));
-        CHECK(fw::resolve_runtime_dir(source) == t.path("elsewhere/"));
-        CHECK(fw::resolve_runtime_dir(installed, t.path("given")) == t.path("given"));
+        CHECK(fw::resolve_runtime_dir(installed) == t.path("elsewhere"));
+        CHECK(fw::resolve_runtime_dir(source) == t.path("elsewhere"));
+        CHECK(fw::resolve_runtime_dir(installed, t.path("given/")) == t.path("given"));
     }
     Env nowhere("HOME", nullptr);
     CHECK(fw::resolve_runtime_dir(installed) == "/tmp/fw/my_nav");

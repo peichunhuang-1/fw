@@ -86,9 +86,9 @@ assert config["runArgs"] == ["--network=host", "--ipc=host", "--cap-add=SYS_NICE
 assert ".local/share/fw/assets/robots" in config["initializeCommand"] and "chmod o+rx" in config["initializeCommand"], (
     config["initializeCommand"]
 )
-assert config["mounts"] == [
-    "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
-], config["mounts"]
+assert config["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind"], config[
+    "mounts"
+]
 assert config["customizations"]["vscode"]["extensions"] == [
     "/usr/local/share/fw/fw-editor.vsix",
     "/usr/local/share/fw/fw-viewer.vsix",
@@ -143,7 +143,7 @@ for bad in (["--bad"], ["--root", str(root)]):  # --root only with --update
     assert fw_skill(*bad).returncode == 2, bad
 
 
-# The fixed robots root: read-only mount at /robots, managed on the host by fw_sim
+# The fixed robots root: mounted at /robots, managed on the host by fw_sim
 def robots(*args, cwd=root, env=None):
     return subprocess.run([fw, "robots", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
 
@@ -170,11 +170,13 @@ assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "legacy"
 mig = robots("migrate")
 assert mig.returncode == 0 and "updated" in mig.stdout, mig
 t = dc.read_text()
-assert "fw robots root <host folder>" not in t and "// keep me" in t and "managed by fw_sim on the host" in t, t
+assert (
+    "fw robots root <host folder>" not in t and "// keep me" in t and "fw writes there only in fw robots sync" in t
+), t
 migrated_cfg = json.loads(re.sub(r"^\s*//.*$", "", t, flags=re.M))
-assert migrated_cfg["mounts"] == [
-    "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
-], migrated_cfg
+assert migrated_cfg["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind"], (
+    migrated_cfg
+)
 assert ".local/share/fw/assets/robots" in migrated_cfg["initializeCommand"], migrated_cfg
 assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "fixed"
 # Minimal devcontainer without a mounts line -> migrate adds both mounts and initializeCommand
@@ -182,9 +184,9 @@ dc.write_text('{\n  "name": "x"\n}\n')
 mig2 = robots("migrate")
 assert mig2.returncode == 0, mig2
 migrated_min = json.loads(re.sub(r"^\s*//.*$", "", dc.read_text(), flags=re.M))
-assert migrated_min["mounts"] == [
-    "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
-], migrated_min
+assert migrated_min["mounts"] == ["source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind"], (
+    migrated_min
+)
 assert "initializeCommand" in migrated_min, migrated_min
 
 
@@ -222,7 +224,7 @@ def jsonc(text):
     return json.loads(strip(text), object_pairs_hook=no_twice)
 
 
-FIXED = "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind,readonly"
+FIXED = "source=${localEnv:HOME}/.local/share/fw/assets/robots,target=/robots,type=bind"
 cases = {
     # another mount, no /robots: the entry joins the array (not a second "mounts" key)
     "other mounts": (
@@ -234,6 +236,8 @@ cases = {
         '{\n  "name": "p",\n  "mounts": ["source=/data,target=/data,type=bind", "source=/h,target=/robots,type=bind,readonly"]\n}\n',
         ["source=/data,target=/data,type=bind", FIXED],
     ),
+    # the fixed root as fw 0.3 mounted it, read-only: fw robots sync writes there now
+    "read-only": ('{\n  "name": "p",\n  "mounts": ["' + FIXED + ',readonly"]\n}\n', [FIXED]),
     "empty mounts": ('{\n  "name": "p",\n  "mounts": []\n}\n', [FIXED]),
     "multi-line empty": ('{\n  "name": "p",\n  "mounts": [\n  ]\n}\n', [FIXED]),
     # the last property has a comment after it: nothing is appended to that line
@@ -249,6 +253,15 @@ for what, (before, mounts) in cases.items():
         dc.read_text(),
     )
     assert "already up to date" in robots("migrate").stdout, (what, dc.read_text())
+# The whole file as fw 0.3 wrote it: afterwards it is what fw new writes now, its comment too
+new_comment = "// The robots this machine's projects and simulated worlds share, at /robots; fw writes there only in fw robots sync."
+old_comment = (
+    "// Shared robot repositories (plan 2026-12-20): read-only at /robots in fw; managed by fw_sim on the host."
+)
+assert new_comment in text and FIXED in text
+dc.write_text(text.replace(new_comment, old_comment).replace(FIXED, FIXED + ",readonly"))
+assert json.loads(robots("root", "--json").stdout)["devcontainer"] == "legacy"
+assert robots("migrate").returncode == 0 and dc.read_text() == text, dc.read_text()
 # A host folder of the user's own: replaced, and said so (its robots are no longer mounted)
 dc.write_text('{\n  "name": "p",\n  "mounts": ["source=/home/me/robots,target=/robots,type=bind,readonly"]\n}\n')
 mig = robots("migrate")

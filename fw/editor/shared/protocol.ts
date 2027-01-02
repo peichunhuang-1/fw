@@ -178,6 +178,14 @@ export interface HardwareEntryView {
   doc: string;
 }
 
+// The graph's robot against the shared one of its name, which the simulated world reads (fw robots diff)
+export interface SharedRobotView {
+  state: "shared" | "same" | "different" | "not_shared" | "unknown"; // shared: the graph has the shared one itself
+  folder: string; // the shared one's
+  differences: { path: string; project: string; shared: string }[]; // a value is empty where that side has none
+  why: string; // why it could not be compared (unknown)
+}
+
 // The graph's robot on the canvas: its top-level robots: (or sim:), what it offers the sim
 // target, and its hardware (a port for both targets)
 export interface GraphWorld {
@@ -193,6 +201,7 @@ export interface GraphWorld {
   none: boolean; // no robot chosen yet: neither robots: nor sim: robot:
   hardware: HardwareEntryView[] | null; // null: not known (named only, or fw check has not read it)
   unmounted?: string | null; // the robots root, when the robot is under it and it is not mounted in this container
+  shared?: SharedRobotView | null; // null: a robot named only, or fw check has not read it
   x: number;
   y: number;
 }
@@ -298,6 +307,7 @@ export interface GraphView {
   subgraph?: boolean;
   // Its use_sim_time; fixed: why it has to stay on. Not of a sub-graph: its time is that of the graph that places it
   simTime?: { on: boolean; fixed: string | null };
+  mode?: string; // service (what it is without) or job, as the file writes it. Not of a sub-graph either
   // A sub-graph's probes as its file writes them (a sub-graph's view only): name -> block.port or block (a trace)
   probes?: Record<string, string[]>;
   // Why this file is shown only (an installed package's sub-graph); absent: it can be edited
@@ -436,6 +446,7 @@ export type FromWebview =
   | { type: "setTargets"; node: string; targets: Target[] | null } // null: both
   | { type: "addRobot" } // Add robot… / Change robot…
   | { type: "migrateRobotsRoot" }
+  | { type: "syncRobot"; to: "shared" | "project" } // the graph's robot copied over the shared one, or the other way
   | { type: "newHardware" } // New struct… on the robot node: a FW_HARDWARE struct from its entries
   | { type: "probeWorld" } // look at the running world again
   | { type: "setInstance"; instance: string | null } // null: the world's only robot of the graph's kind
@@ -464,6 +475,7 @@ export type FromWebview =
   // An input's queue: in the graph: no policy leaves it as written, null is the block's own; queue null takes it out
   | { type: "setQueue"; node: string; port: string; queue: { depth: number; policy?: QueuePolicy | null } | null }
   | { type: "setSimTime"; on: boolean }
+  | { type: "setGraph"; key: "mode"; value: string }
   // What a ROS boundary block or an mcap driver is bound to: the one named, or with none what is not written yet
   | { type: "bindRos"; node: string; name: RosName | null }
   // The options of a ROS boundary's topic, and those of its service; null: taken out

@@ -226,7 +226,7 @@ private:
         std::error_code ec;
         fs::path dir = fs::absolute(fs::path(path_), ec).parent_path();
         for (; !dir.empty(); dir = dir.parent_path()) {
-            if (fs::exists(dir / "package.xml", ec)) return dir.lexically_normal().string();
+            if (fs::exists(dir / "package.xml", ec)) return internal::folder_path(dir).string();
             if (dir == dir.root_path()) break;
         }
         return {};

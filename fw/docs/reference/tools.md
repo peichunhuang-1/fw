@@ -59,12 +59,12 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 目的 | 操作 |
 |---|---|
 | 建立圖 | 命令面板的 `fw: New empty graph` 詢問名稱，寫出 `graphs/<名稱>.graph.yaml`，內含一個空的 box `main`；雙擊 box 的名稱可改名 |
-| 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時從既有的框中選一個，或選 `New box…` |
+| 加入 block | 從左側面板拖到畫布上。拖進框內即屬於該框；拖到框外時從既有的框中選一個，或選 `New box…`。框隨內容變大，會蓋到 robot 節點時，robot 節點讓到旁邊 |
 | 連線 | 從埠拖到埠。型別不符時當場拒絕。一個輸入埠只接一條連線：第二條會畫上但標為錯誤（fan-in）；把第二個來源接到另一個 block，或用 `fw/Merge` 合併兩者（[基本概念](../concepts/basics.md)） |
 | 刪除、改名 | 選取後按 Delete；雙擊名稱改名，相關的連線一併更新 |
 | 選取連線 | 滑鼠靠近連線時，最近的那條亮起，點一下選取的就是它。幾條連線重疊時，滑鼠旁的提示寫出這是其中的第幾條，在原處再點一次即換到下一條 |
 | 查看選取的東西 | 點選 block、resource、群組，或樹分頁裡的節點與鍵：右上角的 **Details** 列顯示它的名稱，預設收合。點這一列打開詳情面板；打開之後，之後選取的東西也都顯示詳情，直到再次收起 |
-| 接上 URI | 在埠上按右鍵，選 `Connect a URI...` |
+| 接上 URI | 在埠上按右鍵，選 `Connect a URI...`。只列出符合該埠型別的：參數列 `config/` 的檔案，檔案系統 plugin 能讀或能寫的型別列它的檔案，有 `.msg` 形式的型別列 `state://` 與 `out://`。還沒有的檔案選 `New <前綴>://...` 再輸入檔名；沒有任何 URI 能接時，編輯器會說明原因 |
 | 替換 block | 在 block 上按右鍵，選 `Replace block...` |
 | 建立新 block 或型別 | 面板的 `New block…`：先選種類，再到[區塊編輯器](#區塊編輯器)完成。種類包含 block（`algorithm`、`device`、`driver`、`mcap_driver`、`fs_plugin`、ROS 邊界）、行為樹（`tree`）、型別（`type`、`params`、`hardware`、`enum`、`msg`、`service`、`file_validator`），以及只存在於世界的感測器 |
 | 修改 block 的埠與選項 | 在 block 上按右鍵，選 `Edit block…`（[修改既有的 block](#修改既有的-block)） |
@@ -79,6 +79,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 | 設定資源的共用、儲存與備份 | 選取資源：Details 面板列出 `policy` 到 `copy_on_open` 的每個選項，按 **Change…** 修改。需要先設定另一項的會變灰，滑鼠移上去寫出是哪一項；拿掉一項時，沒有它就沒有意義的也一併拿掉。`validate` 列出已建置的套件註冊的檔案檢查函式（[fw::File](../concepts/resources.md#fwfile)） |
 | 設定 ROS 的 topic 與 service | 選取 ROS 邊界 block：詳情面板列出它的 topic 或 service，`Change…` 改名稱，選項在名稱下面：topic 的 `stamp`、`reliability`、`depth`、`durability`；TF 輸出的 `/tf` 或 `/tf_static`；由外部呼叫的 service 的 `timeout` 與 `max_inflight`。和預設值相同的不寫進圖檔（[ROS topic](../concepts/boxes-ros.md#ros-topic)） |
 | 使用 `/clock` 的時間 | 不選取任何東西時，**Details** 列寫著 `Graph`：打開它，勾選 `use_sim_time`。圖上有 mcap driver 時不能關掉 |
+| 讓圖自己結束 | 不選取任何東西時，在同一個 **Details**：`mode`，`service`（執行到被停止為止）或 `job`（資料結束就結束；[離線評估與 job 模式](../concepts/recording.md#離線評估與-job-模式)） |
 | 設定框的執行緒 | 雙擊框標題列上的執行緒數（`2 threads`；空的框寫著 `workers`）：詢問框的 `workers`（留空：2） |
 | 建置 | 工具列的 **Build**，或命令面板的 `fw: Build`：執行 `fw build`（對專案的套件執行 `colcon build`），輸出在 Output 的 fw build。建置成功時會跳出通知，直到手動關閉。第一次建置之前，畫布上方的提示列與 palette 也提供這個按鈕 |
 | 匯出 launch 檔 | 命令面板的 `fw: Export the launch file` |
@@ -87,7 +88,7 @@ echo '{"fw_spec": "1.2", "kind": "enum", "name": "Mode", "values": ["AUTO", "MAN
 
 `*.tree.yaml` 以樹分頁開啟，有兩種視圖並共用選取與復原：**控制視圖**顯示節點的階層，可從面板拖入節點、拖動以調整順序；**資料視圖**顯示鍵與埠之間的接線。每個修改都由 [`fw tree edit`](commands.md) 完成，在終端機呼叫它，結果相同。樹的介面可以完全在此編輯：
 
-- 選取一個節點，點開右上角的 **Details** 列：它的每個埠是一個選單，列出樹的鍵（資源埠列出樹的 `resources:`），型別不合的變灰，滑鼠移上去寫出原因。`a constant` 改填一個常數，`new key…` 當場建立一個鍵並接上。
+- 選取一個節點，點開右上角的 **Details** 列：它的每個埠是一個選單，列出樹的鍵（資源埠列出樹的 `resources:`），型別不合的變灰，滑鼠移上去寫出原因。`a constant` 改填一個常數（只有幾種值時以選單選擇：列舉的名稱、`true` 與 `false`），`new key…` 當場建立一個鍵並接上。
 - 工具列的「+ input」「+ output」新增對外的輸入與輸出，「+ blackboard」新增樹自己的變數。節點已經用到、樹還沒有宣告的鍵列在選單上，選了就宣告它，型別和用它的埠相同；`a new key…` 則詢問名稱與型別。輸入接著詢問 `mode`。
 - 在資料視圖選取一個鍵，點開 **Details** 列，修改它的名稱、型別、`mode`、佇列與初值，或變更它的角色（樹內的鍵、blackboard、輸入、輸出）。
 - 未選取任何東西時，**Details** 列寫著 `tick and sync`，點開是這棵樹的 `tick` 與 `sync` 設定。

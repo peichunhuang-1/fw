@@ -1771,6 +1771,29 @@ body,
 .world-none {
   border-style: dashed;
 }
+/* Whether its robot is the shared one: quiet, but for one that no box starts with */
+.world-shared {
+  color: var(--ui-fg-muted);
+}
+.world-shared-different {
+  color: var(--ui-warn);
+}
+.shared-state {
+  font-size: var(--text-xs);
+}
+/* One field of robot.yaml that the two robots do not have alike: its path, and under it each side's value */
+.robot-difference {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.robot-difference > div {
+  grid-column: 1 / -1;
+}
 
 /* ---- Real | Sim Segmented Switch ---- */
 .target-switch {

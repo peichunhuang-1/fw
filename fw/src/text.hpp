@@ -12,6 +12,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace fw::internal {
@@ -24,6 +25,14 @@ inline bool read_text(const std::filesystem::path& file, std::string& out) {
     ss << f.rdbuf();
     out = ss.str();
     return true;
+}
+
+// A folder's absolute path, with no "." or ".." in it and no / after it (but / itself): one folder is one text, also
+// where it is compared as text, or put in front of a file's path
+inline std::filesystem::path folder_path(const std::filesystem::path& folder) {
+    std::error_code ec;
+    const std::filesystem::path p = std::filesystem::absolute(folder, ec).lexically_normal();
+    return p.has_filename() || p == p.root_path() ? p : p.parent_path();
 }
 
 inline bool starts_with(std::string_view s, std::string_view prefix) { return s.substr(0, prefix.size()) == prefix; }

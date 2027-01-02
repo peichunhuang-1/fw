@@ -29,6 +29,13 @@ TEST_CASE(strings) {
     for (const char* bad : {"", "1a", "_a", "a-b", "a b", "a.b", "é", "a/"}) CHECK(!plain_name(bad));
 }
 
+TEST_CASE(a_folder_is_one_text) {
+    for (const char* same : {"/a/demo", "/a/demo/", "/a/demo/.", "/a/demo/./", "/a/demo/graphs/..", "/a/./demo//"})
+        CHECK(folder_path(same) == "/a/demo" && folder_path(same).string() == "/a/demo");
+    CHECK(folder_path("/").string() == "/" && folder_path("/a/..").string() == "/");
+    CHECK(folder_path(".") == std::filesystem::current_path() && folder_path("x/") == folder_path("x"));
+}
+
 TEST_CASE(line_ends) {
     CHECK(!windows_line_ends("") && !windows_line_ends("a") && !windows_line_ends("a\n") && !windows_line_ends("\n"));
     CHECK(windows_line_ends("a\r\n") && windows_line_ends("\r\nb") && !windows_line_ends("a\r\nb\n"));

@@ -95,7 +95,9 @@ import { configTarget, paramsFileText } from "./params_template";
 import { ProjectEnv } from "./project_env";
 import type { RecordedTopic, Recording } from "./recordings";
 import { bagFile, bagUri, copyToBags, listRecordings, playable, readTopics, sizeText } from "./recordings";
-import { HOST_ASSETS_REL, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
+import { HOST_ASSETS_REL, readRobotsRoot, resolveRobotsRootDir, ROBOTS_ROOT } from "./robots_root";
+import type { RobotsSync } from "./robots_sync";
+import { isRobotFile, lostQuestion, readRobotsSync, readRobotStates, syncDone, syncQuestion } from "./robots_sync";
 import { graphSha, runView } from "./run_state";
 import { readWorldProbe } from "./sim_world";
 import { isUnderProjectRoot, SpecClient } from "./spec_client";
@@ -122,6 +124,8 @@ import {
   treePaletteItems,
 } from "./tree_files";
 import { durationProblem } from "./tree_header";
+import type { UriScheme } from "./uri_choices";
+import { uriChoices, uriFits, withPort } from "./uri_choices";
 
 const CHECK_DEBOUNCE_MS = 300;
 const MANIFEST_POLL_MS = 1000;
@@ -233,16 +237,19 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       prompt,
       placeHolder: exampleHint(placeHolder),
       value,
+      // A name is typed over; what starts with a scheme goes on after it
+      valueSelection: value?.endsWith("://") ? [value.length, value.length] : undefined,
       validateInput: problem ? (v) => problem(v) ?? undefined : undefined,
     });
   // A choice shown at once with what is known now; what comes later (the running world, asked for seconds) is added
-  // below it as it comes, the list busy till then. The rows shown do not move and the highlighted one stays highlighted:
-  // put first, the late rows took the Enter or the click meant for the row the user was on.
+  // below it as it comes, the list busy till then; a row that is there already gets its late description. The rows shown
+  // do not move and the highlighted one stays highlighted: put first, the late rows took the Enter or the click meant for
+  // the row the user was on.
   // Tests answer in place of it.
   pickSoon = async <T extends string>(
     title: string,
     now: Choice<T>[],
-    later: Promise<Choice<T>[]>,
+    ...later: Promise<Choice<T>[]>[]
   ): Promise<T | undefined> => {
     type Item = vscode.QuickPickItem & { value: T };
     const qp = vscode.window.createQuickPick<Item>();
@@ -250,19 +257,23 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     qp.items = now.map((c) => ({ ...c }));
     qp.busy = true;
     let open = true;
-    void later
-      .then(
+    const arrived = later.map((l) =>
+      l.then(
         (more) => {
           if (!open || more.length === 0) return;
-          const on = qp.activeItems[0];
-          qp.items = [...qp.items, ...more.map((c) => ({ ...c }))];
-          if (on) qp.activeItems = [on];
+          const on = qp.activeItems[0]?.value;
+          const late = new Map(more.map((c) => [c.value, { ...c }]));
+          const shown = qp.items.map((i) => late.get(i.value) ?? i);
+          qp.items = [...shown, ...[...late.values()].filter((c) => !shown.includes(c))];
+          const again = qp.items.find((i) => i.value === on);
+          if (again) qp.activeItems = [again];
         },
         () => undefined,
-      )
-      .finally(() => {
-        if (open) qp.busy = false;
-      });
+      ),
+    );
+    void Promise.all(arrived).finally(() => {
+      if (open) qp.busy = false;
+    });
     return new Promise<T | undefined>((resolve) => {
       qp.onDidAccept(() => {
         const v = qp.selectedItems[0]?.value;
@@ -302,6 +313,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       })
     )?.[0]?.fsPath;
   warn = async (message: string, actions: string[]) => vscode.window.showWarningMessage(message, ...actions);
+  // Before files are written over: which ones, and the action to go on
+  confirmFiles = async (q: { message: string; detail: string }, action: string) =>
+    (await vscode.window.showWarningMessage(q.message, { modal: true, detail: q.detail }, action)) === action;
   confirmSave = async (action = "Save and run") =>
     (await vscode.window.showWarningMessage(
       "This graph has unsaved changes, and fw launch reads the file.",
@@ -310,10 +324,20 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     )) === action;
   pickBlock = (title: string, candidates: ReplaceCandidate[]) => pickCandidate(title, candidates);
   // undefined: cancelled; NEW_ONE: not one of these
-  pickBox = (boxes: string[]) => pickOrNew("Dropped outside the boxes: the box for it", boxes, "New box…");
-  // files: config files not on the graph yet, offered after its own URIs
-  pickUri = (title: string, uris: string[], files: string[] = []) =>
-    pickOrNew(title, uris, "New URI…", files, "a file of the project, not on the graph yet");
+  pickBox = (title: string, boxes: string[]) => pickOrNew(title, boxes, "New box…");
+  // files: those not on the graph yet, offered after its own URIs; fresh: the schemes of a new one, each a row, which
+  // answers with its prefix
+  pickUri = async (title: string, uris: string[], files: string[], fresh: UriScheme[]): Promise<string | undefined> =>
+    (
+      await vscode.window.showQuickPick(
+        [
+          ...uris.map((label) => ({ label, description: "on the graph", value: label })),
+          ...files.map((label) => ({ label, description: "not on the graph yet", value: label })),
+          ...fresh.map((s) => ({ label: `New ${s.prefix}…`, description: s.note, value: s.prefix, alwaysShow: true })),
+        ],
+        { title },
+      )
+    )?.value;
   confirmCreate = async (message: string, action: string) =>
     (await vscode.window.showInformationMessage(message, action)) === action;
   // more: kinds only some graphs offer (a block from the world's resources, under sim:)
@@ -540,6 +564,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         case "addRobot":
           void this.addRobot();
           break;
+        case "syncRobot":
+          void this.syncRobot(m.to);
+          break;
         case "migrateRobotsRoot":
           void this.migrateRobotsRoot();
           break;
@@ -610,6 +637,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
           break;
         case "setSimTime":
           void this.edit([{ op: "set_sim_time", on: m.on }]);
+          break;
+        case "setGraph":
+          void this.edit([{ op: "set_graph", key: m.key, value: m.value }]);
           break;
         case "bindRos":
           void this.bindRos(m.node, m.name);
@@ -723,45 +753,61 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
   }
 
   async connectUri(node: string, port: string, side: "in" | "out") {
-    // A URI's node takes no wire, so one already in the graph is chosen here: it reads into inputs, or is written by outputs
-    const title = `The URI to connect to ${node}.${port}`;
-    // Every URI of the graph but the ones that cannot go this way (an input reads no out://): first those used this way
-    // already, then the others (a state:// one output writes, which an input reads back at the next start)
-    const uris = this.lastGraph?.uris ?? [];
-    const fits = (u: GraphUri) => side === "out" || !u.id.startsWith("out://");
-    const used = (u: GraphUri) => (side === "in" ? u.outgoing : u.incoming);
-    const there = [...uris.filter((u) => fits(u) && used(u)), ...uris.filter((u) => fits(u) && !used(u))].map(
-      (u) => u.id,
+    const ours = `${node}.${port}`;
+    const title = `The URI to connect to ${ours}`;
+    const block = this.lastGraph?.blocks.find((b) => b.id === node);
+    const p = (side === "in" ? block?.inputs : block?.outputs)?.find((x) => x.name === port);
+    const choices = uriChoices(
+      {
+        side,
+        type: p?.type ?? null,
+        generic: p?.generic ?? true,
+        config: p?.config ?? false,
+        source: p?.source ?? null,
+      },
+      this.manifest,
+      this.lastGraph?.world.robotName ?? null,
     );
+    if (choices.why !== null) return this.post({ type: "editResult", error: `No URI goes to ${ours}: ${choices.why}` });
+    // A URI's node takes no wire, so one already in the graph is chosen here: first those used this way already, then
+    // the others (a state:// one output writes, which an input reads back at the next start)
+    const uris = (this.lastGraph?.uris ?? []).filter((u) => uriFits(u.id, choices));
+    const used = (u: GraphUri) => (side === "in" ? u.outgoing : u.incoming);
+    const there = [...uris.filter(used), ...uris.filter((u) => !used(u))].map((u) => u.id);
     // An input also reads a file that is there but on no line of the graph (its last reader was taken away)
-    const files = side === "in" ? this.fileUris().filter((f) => !there.includes(f)) : [];
-    const chosen = there.length + files.length > 0 ? await this.pickUri(title, there, files) : NEW_ONE;
+    const files = [...choices.exact, ...(side === "in" ? this.fileUris(choices.schemes) : [])].filter(
+      (f) => !there.includes(f),
+    );
+    // A new one starts as its scheme: which of them is chosen here, its name is typed next
+    const fresh = [...new Map(choices.schemes.map((s) => [s.prefix, s])).values()];
+    const chosen =
+      there.length + files.length + fresh.length > 1
+        ? await this.pickUri(title, there, files, fresh)
+        : fresh[0]?.prefix;
     if (chosen === undefined) return;
-    const uri =
-      chosen === NEW_ONE
-        ? await this.ask(
-            title,
-            side === "in" ? "config://cam.yaml" : "out://logs/run.mcap",
-            undefined,
-            side === "in" ? "config://" : undefined,
-          )
-        : chosen;
+    const uri = fresh.some((s) => s.prefix === chosen)
+      ? await this.ask(
+          title,
+          side === "out" && chosen === "out://" ? "out://logs/run.mcap" : `${chosen}${NEW_URI_HINT[chosen] ?? "file"}`,
+          (v) => (v.trim() === chosen ? `the file's name after ${chosen}` : null),
+          chosen,
+        )
+      : chosen;
     if (!uri) return;
-    const uriText = uri.trim();
+    const uriText = withPort(uri.trim(), choices);
     if (!uriText.includes("://"))
       return this.post({ type: "editResult", error: `'${uriText}' is not a URI: it is written scheme://path` });
-    const ours = `${node}.${port}`;
     await this.edit([
       side === "in" ? { op: "connect", from: uriText, to: ours } : { op: "connect", from: ours, to: uriText },
     ]);
   }
 
-  // The project's files an input can read, as URIs: config/'s .yaml files (config://<path>) and state/'s files
-  // (state://<path>, a value an earlier run kept); tests set them
-  fileUris = (): string[] => {
+  // The files an input can read, as URIs of these schemes: in the project's folder of each (config/, state/, a plugin's
+  // prefix). Not those an installed package has in its share folder: its own sub-graphs alone read them
+  private fileUris(schemes: UriScheme[]): string[] {
     const root = projectRoot(this.doc.uri.fsPath);
-    const out: string[] = [];
-    const walk = (dir: string, rel: string, scheme: string, take: (name: string) => boolean) => {
+    const out = new Set<string>();
+    const walk = (dir: string, rel: string, s: UriScheme) => {
       let names: fs.Dirent[] = [];
       try {
         names = fs.readdirSync(dir, { withFileTypes: true });
@@ -770,14 +816,13 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       }
       for (const d of names.sort((a, b) => a.name.localeCompare(b.name))) {
         if (d.name.startsWith(".")) continue;
-        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`, scheme, take);
-        else if (take(d.name)) out.push(`${scheme}://${rel}${d.name}`);
+        if (d.isDirectory()) walk(path.join(dir, d.name), `${rel}${d.name}/`, s);
+        else if (s.files.test(d.name)) out.add(`${s.prefix}${rel}${d.name}${s.suffix}`);
       }
     };
-    walk(path.join(root, "config"), "", "config", (n) => /\.ya?ml$/.test(n));
-    walk(path.join(root, "state"), "", "state", () => true);
-    return out;
-  };
+    for (const s of schemes) walk(path.join(root, s.folder), "", s);
+    return [...out];
+  }
 
   // Whether this graph's check put diagnostics in that tree file
   placesDiagnosticsIn(uri: vscode.Uri): boolean {
@@ -980,6 +1025,8 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     this.probing?.abort();
     clearTimeout(this.paramsTimer);
     this.watcher?.dispose();
+    clearTimeout(this.robotChanged);
+    for (const w of this.robotWatchers) w.dispose();
     this.treeWatcher.dispose();
     this.subgraphWatcher.dispose();
     this.stopFollowing.dispose();
@@ -1901,8 +1948,8 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
   }
 
   // ---- The robot's repository ----
-  // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted
-  // read-only at ROBOTS_ROOT (/robots) in fw's dev container; tests may override this property.
+  // Shared robot repositories live on the host at ~/<HOST_ASSETS_REL>/robots (managed by fw_sim) and are mounted at
+  // ROBOTS_ROOT (/robots) in fw's dev container; tests may override this property.
   robotsRoot = resolveRobotsRootDir();
 
   // The robots under the fixed robots root: each folder with a robot.yaml whose name: is the folder's
@@ -1919,6 +1966,133 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       const dir = path.join(this.robotsRoot, n);
       return robotYamlName(dir) === n ? [{ name: n, dir, graphDir: path.posix.join(graphBase, n) }] : [];
     });
+  }
+
+  // The project's own robots: robots/<folder>/robot.yaml, each by its name:
+  private ownRobots(): { name: string; dir: string; folder: string }[] {
+    const robots = path.join(projectRoot(this.doc.uri.fsPath), "robots");
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(robots).sort();
+    } catch {
+      return [];
+    }
+    return names.flatMap((n) => {
+      const dir = path.join(robots, n);
+      const name = robotYamlName(dir);
+      return name ? [{ name, dir, folder: `robots/${n}` }] : [];
+    });
+  }
+
+  // By folder, whether each is the shared robot of its name, in words (fw robots diff)
+  private async ownRobotStates(own: { dir: string }[]): Promise<Map<string, string>> {
+    const run = own.length > 0 ? await this.runFwJson(["robots", "diff", "--json"]) : "";
+    return readRobotStates(typeof run === "string" ? "" : run.stdout);
+  }
+
+  // fw's answer in JSON, whatever its exit code says; or why there is none
+  private async runFwJson(args: string[]): Promise<{ stdout: string } | string> {
+    const env = await this.fwEnv();
+    if (typeof env === "string") return env;
+    const run = await runFw(args, {
+      cwd: path.dirname(this.doc.uri.fsPath),
+      env,
+      signal: new AbortController().signal,
+    });
+    if (run.kind === "ended" && !run.signal && run.stdout.trim().startsWith("{")) return { stdout: run.stdout };
+    return fwRunProblem(args, run) ?? `fw ${args.slice(0, 2).join(" ")} gave no result`;
+  }
+
+  // Update the shared robot (to: shared) and Take the shared robot (to: project): fw robots sync of the graph's robot,
+  // once the files it writes are agreed to
+  private syncing = false;
+  async syncRobot(to: "shared" | "project"): Promise<boolean> {
+    if (this.syncing) return false;
+    this.syncing = true;
+    try {
+      return await this.sync(to);
+    } finally {
+      this.syncing = false;
+    }
+  }
+
+  private async sync(to: "shared" | "project"): Promise<boolean> {
+    const toShared = to === "shared";
+    const fail = (why: string) => {
+      this.post({ type: "editResult", error: `The robot was not copied: ${why}` });
+      return false;
+    };
+    this.post({ type: "editResult", error: null });
+    const world = this.lastGraph?.world;
+    const info = this.robotInfos.find((r) => r.name === world?.robotName);
+    if (!info?.file) return fail("the graph names no folder of its robot");
+    // The graph's folder of it, wherever that is; the shared one itself is copied into the project by its name
+    const which = info.shared?.state === "shared" ? info.kind : path.dirname(info.file);
+    const args = ["robots", "sync", which, toShared ? "--to-shared" : "--from-shared", "--json"];
+    const run = async (more: string[]): Promise<RobotsSync | string> => {
+      const out = await this.runFwJson([...args, ...more]);
+      if (typeof out === "string") return out;
+      return readRobotsSync(out.stdout) ?? "fw robots sync gave a result this editor does not know";
+    };
+    const plan = await run(["--dry-run"]);
+    if (typeof plan === "string") return fail(plan);
+    if (plan.error) {
+      const root = toShared ? await this.runFwJson(["robots", "root", "--json"]) : "";
+      const status = typeof root === "string" ? "" : readRobotsRoot(root.stdout)?.status;
+      if (status !== "mounted_ro" && status !== "unmounted") return fail(plan.error);
+      const update = "Update .devcontainer…";
+      if ((await this.warn(plan.error, [update])) === update) await this.migrateRobotsRoot();
+      return false;
+    }
+    if (plan.written.length === 0) {
+      this.tell(`${plan.to} already has the files of ${plan.from}`);
+      return true;
+    }
+    const open = vscode.workspace.textDocuments.find(
+      (d) => d.isDirty && [plan.from, plan.to].some((f) => isRobotFile(f, d.uri.fsPath)),
+    );
+    if (open) return fail(`${open.uri.fsPath} has unsaved changes: save it first`);
+    if (
+      !(await this.confirmFiles(
+        syncQuestion(plan, toShared),
+        toShared ? "Update the shared robot" : "Take the shared robot",
+      ))
+    )
+      return false;
+    if (plan.lost.length > 0 && !(await this.confirmFiles(lostQuestion(plan), "Lose it and copy"))) return false;
+    const done = await run(plan.lost.length > 0 ? ["--force"] : []);
+    if (typeof done === "string") return fail(done);
+    if (done.error) return fail(done.error);
+    void this.check();
+    this.tell(syncDone(done, toShared));
+    return true;
+  }
+
+  // The robot's own files and the shared one's, changed by anyone (fw sim, an editor of the URDF): checked again. Saved
+  // in VS Code too: its watcher of the workspace misses what is in a folder made a moment ago
+  private robotWatchers: vscode.Disposable[] = [];
+  private robotWatching = "";
+  private robotChanged: ReturnType<typeof setTimeout> | undefined;
+  private watchRobot() {
+    const info = this.robotInfos.find((r) => r.name === this.lastGraph?.world.robotName);
+    const folders = info?.file ? [path.dirname(info.file), info.shared?.folder ?? ""] : [];
+    const watch = [...new Set(folders)].filter((f) => f !== "" && fs.existsSync(f));
+    if (watch.join("\n") === this.robotWatching) return;
+    this.robotWatching = watch.join("\n");
+    for (const w of this.robotWatchers.splice(0)) w.dispose();
+    const again = (u: vscode.Uri) => {
+      if (!watch.some((folder) => isRobotFile(folder, u.fsPath))) return;
+      clearTimeout(this.robotChanged); // a clone or a sync writes many at once
+      this.robotChanged = setTimeout(() => void this.check(), 300);
+    };
+    for (const folder of watch) {
+      const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(folder), "**/*"));
+      w.onDidCreate(again);
+      w.onDidChange(again);
+      w.onDidDelete(again);
+      this.robotWatchers.push(w);
+    }
+    if (watch.length > 0) this.robotWatchers.push(vscode.workspace.onDidSaveTextDocument((d) => again(d.uri)));
   }
 
   // Older dev container without the fixed /robots mount: the robot node says so, with a one-time warning to update
@@ -1946,13 +2120,14 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     const update = "Update .devcontainer…";
     void this.warn(
       `${root} is not mounted in this container, so the robot '${w.robotName ?? w.name ?? "?"}' has no hardware and no ` +
-        `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots read-only at ${root}, then Rebuild Container.`,
+        `resources here. Update .devcontainer/devcontainer.json to mount ~/${HOST_ASSETS_REL}/robots at ${root}, then Rebuild Container.`,
       [update],
     ).then((a) => (a === update ? this.migrateRobotsRoot() : undefined));
   }
 
   // Add robot… (Change robot… once the graph has one): the one robot the graph runs on, written into robots:.
-  // Offered: the fixed robots root's robots (managed by fw sim), the running world's, and a robot.yaml from anywhere.
+  // Offered: the project's own robots, the fixed robots root's (managed by fw sim), the running world's, and a robot.yaml
+  // from anywhere.
   private choosingRobot = false;
   async addRobot(): Promise<boolean> {
     if (this.subgraphMode) {
@@ -1982,12 +2157,15 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         value: `world:${i.ns}`,
       }));
     });
+    const own = this.ownRobots();
     const under = this.robotsUnderRoot();
     const FILE = "\0file";
+    const OWN = (r: { folder: string }) => `${r.folder}: this project's`;
     const chosen = await this.pickSoon(
       has ? "The robot this graph runs on, in place of its own" : "The robot this graph runs on",
       [
-        ...under.map((r) => ({ label: r.name, description: r.graphDir, value: `root:${r.name}` })),
+        ...own.map((r) => ({ label: r.name, description: OWN(r), value: `own:${r.folder}` })),
+        ...under.map((r) => ({ label: r.name, description: `${r.graphDir}: shared`, value: `root:${r.name}` })),
         {
           label: "A robot.yaml…",
           description:
@@ -1998,6 +2176,12 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
         },
       ],
       asking,
+      this.ownRobotStates(own).then((states) =>
+        own.flatMap((r) => {
+          const state = states.get(r.dir);
+          return state ? [{ label: r.name, description: `${OWN(r)}, ${state}`, value: `own:${r.folder}` }] : [];
+        }),
+      ),
     );
     if (chosen === undefined) return false;
     let robot: { kind: string; dir: string | null; instance: string | null; mode: string | null } | null = null;
@@ -2024,6 +2208,9 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
           )
         : rel || ".";
       robot = { kind, dir: graphPath, instance: null, mode: null };
+    } else if (chosen.startsWith("own:")) {
+      const r = own.find((x) => `own:${x.folder}` === chosen)!;
+      robot = { kind: r.name, dir: path.relative(dir, r.dir).split(path.sep).join("/"), instance: null, mode: null };
     } else if (chosen.startsWith("root:")) {
       const r = under.find((x) => `root:${x.name}` === chosen)!;
       robot = { kind: r.name, dir: r.graphDir, instance: null, mode: null };
@@ -2217,7 +2404,7 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
       const boxes = boxNames(this.viewText());
       if (boxes.length === 0)
         return this.post({ type: "editResult", error: "The graph has no box to put the block in: make one first" });
-      const chosen = boxes.length === 1 ? boxes[0] : await this.pickBox(boxes);
+      const chosen = boxes.length === 1 ? boxes[0] : await this.pickBox(boxFor(`the block of ${resource}`), boxes);
       if (chosen === undefined || chosen === NEW_ONE) return;
       box = chosen;
     }
@@ -2659,11 +2846,11 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     if (box === null) {
       await this.edited(); // the one dropped before may have made the first box
       const boxes = boxNames(this.viewText());
-      const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxes);
+      const chosen = boxes.length === 0 ? "main" : await this.pickBox(boxFor(item.name), boxes);
       if (chosen === undefined) return;
       box =
         chosen === NEW_ONE
-          ? ((await this.ask("Dropped outside the boxes: the name of a new box for it", "sensing"))?.trim() ?? "")
+          ? ((await this.ask(`The name of a new box to put ${item.name} in`, "sensing"))?.trim() ?? "")
           : chosen;
       if (!box) return;
       newBox = boxes.length === 0 || chosen === NEW_ONE;
@@ -3204,6 +3391,7 @@ export class GraphSession extends CanvasSession<ToWebview, GraphOperation> {
     // A behavior block's ports come from its tree file; the world's resources, the ports a binding may name and the
     // robot's hardware from what fw check read
     if (portsChanged) this.reparse();
+    this.watchRobot();
     this.editor.trees?.graphChanged(this);
     this.checkEnded();
   }
@@ -3217,6 +3405,12 @@ function robotYamlName(dir: string): string | null {
     return null;
   }
 }
+
+// A block goes in a box, and nothing said which: it was dropped outside them, or made by New block…
+const boxFor = (what: string) => `The box to put ${what} in`;
+
+// An example of the name after a new URI's scheme
+const NEW_URI_HINT: Record<string, string> = { "config://": "cam.yaml", "state://": "last_pose" };
 
 // One of these, or the last row: something that is not there yet
 export const NEW_ONE = "\0new";

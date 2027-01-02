@@ -47,7 +47,7 @@ int params(int argc, char** argv) {
     if (sub == "set" && rest.size() != 2)
         return bad_usage(command, "name the parameter, config://<file>#/<key>, and its value");
     if (root.empty()) root = project_root_from(fs::current_path());
-    else root = fs::absolute(root).lexically_normal().string();
+    else root = fw::internal::folder_path(root).string();
     if (root.empty()) {
         std::fprintf(stderr,
                      "fw params: no package.xml in this folder or above; run it in the project or give --root\n");

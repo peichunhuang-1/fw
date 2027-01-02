@@ -345,7 +345,7 @@ bool read_pack_options(int argc, char** argv, PackOptions& o) {
             return false;
         }
     }
-    o.root = o.root.empty() ? project_root_from(fs::current_path()) : fs::absolute(o.root).lexically_normal().string();
+    o.root = o.root.empty() ? project_root_from(fs::current_path()) : fw::internal::folder_path(o.root).string();
     return true;
 }
 
@@ -441,7 +441,7 @@ private:
         }
         arch = trim(arch_r.out);
         deb_pkg = "ros-" + distro + "-" + to_kebab(meta.name);
-        const fs::path dir = fs::absolute(out_dir.empty() ? root : out_dir).lexically_normal();
+        const fs::path dir = fw::internal::folder_path(out_dir.empty() ? root : out_dir);
         std::error_code ec;
         fs::create_directories(dir, ec);
         deb_path = dir / (deb_pkg + "_" + meta.version + "_" + arch + ".deb");

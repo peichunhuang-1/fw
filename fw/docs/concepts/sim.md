@@ -55,7 +55,29 @@ sim: { mode: lockstep }
 
 機器人的名字只能用 `a-z`、`0-9` 與 `_`：`robots:` 的鍵、`kind`、`instance`，以及 `robot.yaml` 的 `name:` 都是。
 
-robot 的根目錄：共用的機器人與世界放在主機固定的根目錄 `~/.local/share/fw/assets/` 下（`robots/` 與 `worlds/`），由 `fw_sim` 負責管理。`fw new` 產生的 `.devcontainer/devcontainer.json` 會自動在啟動前建立目錄，並把 `~/.local/share/fw/assets/robots` 唯讀掛在 dev container 的 `/robots`；舊專案可用 `fw robots migrate` 更新掛載，Rebuild Container 後生效。
+robot 的根目錄：共用的機器人與世界放在主機固定的根目錄 `~/.local/share/fw/assets/` 下（`robots/` 與 `worlds/`），由 `fw_sim` 負責管理。`fw new` 產生的 `.devcontainer/devcontainer.json` 會自動在啟動前建立目錄，並把 `~/.local/share/fw/assets/robots` 掛在 dev container 的 `/robots`；舊專案可用 `fw robots migrate` 更新掛載，Rebuild Container 後生效。fw 只在你同步機器人時寫這個資料夾。
+
+### 兩邊是同一台機器人
+
+圖可以用專案自己的機器人（`path: ../robots/rover`），世界用的是共用資料夾裡同名的那一台。兩份內容不同時，topic 照樣連得上，行為卻會不對，例如頻率、frame 或關節名不同。因此 box 連上世界時會比對，不是同一台就不啟動，並列出每一處不同。
+
+規則只有一條，不分是哪個欄位，fw 不認識的欄位也算：兩份 `robot.yaml` 讀成資料後要完全相同，`model:` 指到的檔案內容也要相同。
+
+| 差異 | 算不算不同 |
+|---|---|
+| 註解、縮排、`{ }` 或換行的寫法、`200` 與 `200.0` | 不算 |
+| 同一層的欄位換順序 | 不算 |
+| 欄位在另一層，多了、少了或值不同 | 算 |
+| 清單的順序，例如 `[fl, fr]` 與 `[fr, fl]` | 算 |
+
+URDF 再指到的 mesh 不比對，同步時會一起複製。真的是另一台機器人，就給它另一個 `name:`。圖只寫 `kind`、沒有 `path` 時沒有東西可比：機器人是什麼由世界決定。
+
+讓兩邊相同：
+
+- 畫布切到 Sim 時，robot 節點標示它和共用的是否相同；選取它，詳情面板的 **Shared robot** 列出每一處不同，並有 **Update the shared robot…**（專案 → 共用）與 **Take the shared robot…**（共用 → 專案）。
+- 指令是 `fw robots diff` 與 `fw robots sync`（[指令](../reference/commands.md)）。
+
+世界載入機器人之後檔案才改的話，要在 fw sim 裡 Reload 那台機器人，錯誤訊息會這樣寫。有 sim target 的圖，`fw check` 在啟動前就會對不同的機器人提出警告。
 
 ## 機器人的硬體參數
 
@@ -88,7 +110,7 @@ robot 的根目錄：共用的機器人與世界放在主機固定的根目錄 `
      - robot://rover/hardware -> [speed.hw, motors.hw]
    ```
 4. block 拿到什麼：每個欄位取 block 的 `hardware:` 指定的項目，沒指定就取同名的項目，並換算成欄位的 `UNIT`（60 mm → 0.06）。之後和 `config://` 檔案的值一樣讀進結構：`hw.wheel_radius == 0.06`、`hw.track == 0.34`、`hw.max_speed == 30`。在 configure 時送一次，之後不會變。
-5. 來源：real target 下是機器人的 `robot.yaml`（`path`；只有名字的機器人沒有，在 real 下是錯誤）。sim target 下是世界送來的（`instances[].hardware`）；也有 `path` 時兩邊逐項比對，不同就停止啟動。
+5. 來源：real target 下是機器人的 `robot.yaml`（`path`；只有名字的機器人沒有，在 real 下是錯誤）。sim target 下是世界送來的（`instances[].hardware`）；也有 `path` 時，兩邊要是[同一台機器人](#兩邊是同一台機器人)。
 
 以下在 `fw check` 與啟動時都是錯誤：
 
@@ -233,8 +255,8 @@ realtime 模式下，世界依自己的步調前進，圖在一步之內能做�
 - 只存在於另一個 target 的 block 顯示為淡色。
 - 機器人的硬體參數：有 `robots:` 時，robot 節點在兩個 target 下都在畫布上（Real 下只有硬體參數）。它的 **hardware** 埠就是機器人全部的硬體參數：拖到 block 的 `FW_HARDWARE` 輸入，就寫入 `robot://<robot>/hardware -> block.port`；block 在 group 裡時，這個輸入一律露在 group 的節點上，拖到那裡。機器人命名不同的欄位，在 block 的 `hardware:` 裡對應：選取 block，詳情面板的 **Hardware** 每個欄位一個選單，只列單位相容的項目並附上換算後的值；機器人沒有同名項目時，問題列表裡那一則有 **Map <欄位> to <項目>**，一鍵寫入名字最接近的那個。從它拉到其他輸入，或從別處拉進 `FW_HARDWARE` 輸入，都會被拒絕並說明原因。
 - robot 節點的 **New struct…** 寫出一個 `FW_HARDWARE` 結構，在[區塊編輯器](../reference/tools.md#區塊編輯器)裡完成：**From robot.yaml** 列出機器人的項目，可以逐一或全部加入，每個欄位用它的名字與單位（名字相同，block 就不必寫 `hardware:`），也可以自己加欄位。**New block…** 的種類 **hardware** 開啟同一個頁面。
-- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 `No robot configured (required for Sim)`。節點上有 **Add robot…**（已有機器人時是 **Change robot…**；同命令面板的 **fw: Add robot… / Change robot…**）：列出共用的 `/robots/<kind>` 機器人（由 `fw_sim` 管理）、執行中世界的機器人、以及任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。清單立刻出現；執行中世界的機器人等世界回應（幾秒，清單在忙）才加在最下面，原本反白的那一項不會跳開。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
-- 新專案會自動把主機固定的 `~/.local/share/fw/assets/robots` 唯讀掛在 `/robots`。若開啟舊專案而這個 container 還沒掛載 `/robots`，且圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾）時，robot 節點顯示 **not mounted** 與 **Update .devcontainer…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就執行 `fw robots migrate` 寫入固定掛載並提議 Rebuild Container；`fw check` 則是錯誤。
+- 每張圖的畫布上都有 robot 節點。還沒選機器人時，它寫 `No robot configured (required for Sim)`。節點上有 **Add robot…**（已有機器人時是 **Change robot…**；同命令面板的 **fw: Add robot… / Change robot…**）：列出專案自己的機器人（`robots/<name>/`，並寫出和共用的是否相同）、共用的 `/robots/<kind>` 機器人（由 `fw_sim` 管理）、執行中世界的機器人、以及任意位置的 `robot.yaml`，選的那一台寫進 `robots:`。清單立刻出現；執行中世界的機器人等世界回應（幾秒，清單在忙）才加在最下面，原本反白的那一項不會跳開。換機器人時，圖裡的名字不變（`robot://<名字>/` 的線照樣成立），只換 kind、路徑與 instance；`sim:` 舊的 `robot` 與 `instance` 會拿掉（寫在那裡的 instance 留給這台機器人）。從執行中的世界選時，機器人名字取世界的 instance，這一側也有它的資料夾時一併寫入，並切到 Sim。
+- 新專案會自動把主機固定的 `~/.local/share/fw/assets/robots` 掛在 `/robots`。若開啟舊專案而這個 container 還沒掛載 `/robots`，且圖的機器人在 `/robots` 之下（或有 `robot://` 線而沒有資料夾）時，robot 節點顯示 **not mounted** 與 **Update .devcontainer…** 按鈕，hardware 埠寫 not mounted，編輯器也跳出一次警告，按下去就執行 `fw robots migrate` 寫入固定掛載並提議 Rebuild Container；`fw check` 則是錯誤。
 - 圖裡（子圖除外）每個 block 的型別列上有一個小切換鈕，顯示它存在於哪裡：**real+sim**、**real** 或 **sim**。點一下換到下一個，並寫入它的 `targets:`（兩者都有時拿掉 `targets:`）。不在目前 target 的 block 以虛線框、淡色顯示，但切換鈕維持清楚，可以直接點回來。只存在於世界的 block 顯示固定的 **sim**，不能點：它沒有種類可以在機器人上執行。在畫布上，它的接腳可以連到型別由該訊息解碼而來的輸入（例如 `sensor_msgs/msg/Image` 連到 `fw::Image`），規則與 `fw check` 相同。它的綁定就是它的接腳，因此刪除最後一條綁定線時，block 會一起刪除，連同它的連線與 tap（可以復原）。要建立這種 block，從機器人節點把一個 sensor 拖到畫布的空白處，或用 New block 的 from the world (sim only)：兩者都一次建立 block 並綁定該 sensor。圖檔有錯誤而 `fw check` 無法讀取時，機器人節點保留上一次讀取到的資源與綁定線。工具列的 Run 寫出會執行哪個 target（**Run · real** 或 **Run · sim**）。
 
 world 節點的位置和其他節點一樣存在 layout 檔，Real 與 Sim 各有一份排版。
