@@ -1,0 +1,76 @@
+# Every key a tree file may have but those of its nodes, as graph_keys.yaml has a graph's, and the operations of
+# fw tree edit that write it, or why none does. A node's keys are its kind's or its block's: set_node writes them.
+tree:
+  file: |
+    version: 1
+    root:
+      Sequence:
+        children: []
+  at: []
+  keys:
+    version: fw tree new writes it, and the format has one version
+    inputs: [{ op: add_key, section: inputs, name: k, type: fw/bool }]
+    outputs: [{ op: add_key, section: outputs, name: k, type: fw/bool }]
+    resources: [{ op: add_key, section: resources, name: map, type: x/Map }]
+    blackboard: [{ op: add_key, section: blackboard, name: k, type: fw/bool }]
+    tick: [{ op: set_tick, period: 50ms }]
+    sync:
+      - { op: add_key, section: inputs, name: a, type: fw/bool, mode: sync }
+      - { op: add_key, section: inputs, name: b, type: fw/bool, mode: sync }
+      - { op: set_sync, slop: 20ms }
+    root:
+      file: "version: 1\n"
+      ops: [{ op: add_node, kind: Sequence }]
+
+input:
+  file: &empty |
+    version: 1
+    root: { Sequence: { children: [] } }
+  at: [inputs, k]
+  keys:
+    type: [{ op: add_key, section: inputs, name: k, type: fw/bool }]
+    mode: [{ op: add_key, section: inputs, name: k, type: fw/bool, mode: wake, depth: 4 }]
+    queue: [{ op: add_key, section: inputs, name: k, type: fw/bool, mode: trigger, depth: 4 }]
+    init: [{ op: add_key, section: inputs, name: k, type: fw/bool, mode: latest, init: "true" }]
+
+output:
+  file: *empty
+  at: [outputs, k]
+  keys:
+    type: [{ op: add_key, section: outputs, name: k, type: fw/bool }]
+
+resource:
+  file: *empty
+  at: [resources, map]
+  keys:
+    type: [{ op: add_key, section: resources, name: map, type: x/Map }]
+
+key:
+  file: *empty
+  at: [blackboard, k]
+  keys:
+    type: [{ op: add_key, section: blackboard, name: k, type: fw/bool }]
+    init: [{ op: add_key, section: blackboard, name: k, type: fw/bool, init: "true" }]
+
+queue:
+  file: *empty
+  at: [inputs, k, queue]
+  keys:
+    depth: [{ op: add_key, section: inputs, name: k, type: fw/bool, mode: trigger, depth: 4, policy: drop_newest }]
+    policy: [{ op: add_key, section: inputs, name: k, type: fw/bool, mode: trigger, depth: 4, policy: drop_newest }]
+
+tick:
+  file: *empty
+  at: [tick]
+  keys:
+    period: [{ op: set_tick, period: 50ms }]
+
+sync:
+  file: |
+    version: 1
+    inputs: { a: { type: fw/bool, mode: sync }, b: { type: fw/bool, mode: sync } }
+    root: { Sequence: { children: [] } }
+  at: [sync]
+  keys:
+    slop: [{ op: set_sync, slop: 20ms }]
+    exact: [{ op: set_sync, exact: true }]

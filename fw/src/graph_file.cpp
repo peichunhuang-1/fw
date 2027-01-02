@@ -21,6 +21,7 @@
 #include "number_text.hpp"
 #include "robots_root.hpp"
 #include "fw/tree_file.hpp"
+#include "file_keys.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
 #include "yaml_reader.hpp"
@@ -29,6 +30,8 @@ namespace fw {
 namespace {
 
 namespace fs = std::filesystem;
+
+const std::vector<std::string>& keys_of(const char* of) { return internal::graph_file_keys().at(of); }
 
 class Parser : public internal::YamlReader {
 public:
@@ -64,9 +67,7 @@ public:
         }
 
         bool has_version = false, has_distro = false, has_boxes = false;
-        for (const auto& [k, v] : entries(root, "the graph",
-                                          {"version", "ros_distro", "use_sim_time", "mode", "cores", "boxes", "edges",
-                                           "taps", "resources", "groups", "sim", "robots"})) {
+        for (const auto& [k, v] : entries(root, "the graph", keys_of("graph"))) {
             if (k == "version") {
                 has_version = true;
                 if (auto n = integer(v, "version")) {
@@ -242,11 +243,7 @@ private:
             written_at("box:" + name, v);
             BoxSpec& box = g.box(name);
             const std::string what = "box '" + name + "'";
-            for (const auto& [k, x] :
-                 entries(v, what,
-                         {"blocks", "workers", "priority", "stop_timeout", "eos_timeout", "connect_timeout",
-                          "stats_window", "detection_min_samples", "tap_record", "tap_queue", "on_crash",
-                          "restart_backoff", "max_restarts", "restart_window", "resources"})) {
+            for (const auto& [k, x] : entries(v, what, keys_of("box"))) {
                 const std::string kw = what + " " + k;
                 if (k == "blocks") blocks(x, name, g);
                 else if (k == "workers") {
@@ -281,7 +278,7 @@ private:
 
     void priority(const YAML::Node& n, const std::string& what, BoxPriority& p) {
         const std::string pw = what + " priority";
-        for (const auto& [k, x] : entries(n, pw, {"nice", "realtime", "cpus", "lock_memory"})) {
+        for (const auto& [k, x] : entries(n, pw, keys_of("priority"))) {
             if (k == "nice") {
                 if (auto i = integer(x, pw + " nice", -20, 19)) p.nice = static_cast<int>(*i);
             } else if (k == "realtime") {
@@ -333,32 +330,7 @@ private:
             b.name = full;
             written_at("block:" + full, v);
             b.box = box;
-            const auto items = entries(v, what, {"algorithm",
-                                                 "driver",
-                                                 "device",
-                                                 "ros",
-                                                 "tree",
-                                                 "transport",
-                                                 "threads",
-                                                 "queue",
-                                                 "max_wait",
-                                                 "topics",
-                                                 "service",
-                                                 "file",
-                                                 "on_error",
-                                                 "restart_backoff",
-                                                 "max_restarts",
-                                                 "restart_window",
-                                                 "input_timeout",
-                                                 "init",
-                                                 "op",
-                                                 "watchdog",
-                                                 "actuate",
-                                                 "period",
-                                                 "sim",
-                                                 "targets",
-                                                 "hardware",
-                                                 "robot"});
+            const auto items = entries(v, what, keys_of("block"));
             int kinds = 0;
             for (const auto& [k, x] : items) {
                 if (k == "algorithm" || k == "driver" || k == "device" || k == "ros" || k == "tree" ||
@@ -517,7 +489,7 @@ private:
         std::string ref;
         std::map<std::string, std::string> hardware, sim;
         YAML::Node sim_at;
-        for (const auto& [k, x] : entries(v, what, {"subgraph", "hardware", "sim"})) {
+        for (const auto& [k, x] : entries(v, what, keys_of("instance"))) {
             if (k == "subgraph") {
                 if (auto s = scalar(x, what + " subgraph")) ref = *s;
             } else if (sub_) {  // a world's resource or a robot's entry is the parent graph's to name
@@ -663,8 +635,7 @@ private:
         }
         static const std::vector<std::string> parents = {"boxes", "robots",       "sim",        "mode",
                                                          "cores", "use_sim_time", "ros_distro", "taps"};
-        std::vector<std::string> known = {"version", "description", "blocks", "resources",
-                                          "groups",  "edges",       "ports",  "probes"};
+        std::vector<std::string> known = keys_of("sub-graph");
         known.insert(known.end(), parents.begin(), parents.end());
         std::map<std::string, YAML::Node> at;
         for (const auto& [k, x] : entries(root, "the sub-graph", known)) {
@@ -833,7 +804,7 @@ private:
             return sub_->prefix + *s;
         };
         std::set<std::string> names;
-        for (const auto& [k, x] : entries(n, "ports", {"inputs", "outputs", "resources", "calls", "serves", "sim"})) {
+        for (const auto& [k, x] : entries(n, "ports", keys_of("ports"))) {
             if (x.IsNull()) continue;
             for (const auto& [port, p] : entries(x, "ports " + k, all_keys(x))) {
                 const std::string pw = "ports " + k + " '" + port + "'";
@@ -1211,7 +1182,7 @@ private:
     // the graph's robots: entry.
     void sim(const YAML::Node& n, GraphSpec& g) {
         SimSpec s;
-        for (const auto& [k, x] : entries(n, "sim", {"mode", "step_timeout"})) {
+        for (const auto& [k, x] : entries(n, "sim", keys_of("sim"))) {
             if (k == "step_timeout") {
                 if (auto d = duration(x, "sim step_timeout")) {
                     if (*d <= Duration::zero()) error(x, "sim step_timeout must be greater than 0");
@@ -1249,7 +1220,7 @@ private:
             GraphSpec::Robot r;
             r.name = name;
             std::string path;
-            for (const auto& [k, v] : entries(x, what, {"kind", "path", "instance"})) {
+            for (const auto& [k, v] : entries(x, what, keys_of("robot"))) {
                 if (k == "kind") {
                     if (auto t = scalar(v, what + " kind")) {
                         r.kind = *t;
@@ -1390,7 +1361,7 @@ private:
             GraphSpec::Group gr;
             gr.name = name;
             bool has_period = false, has_blocks = false;
-            for (const auto& [k, x] : entries(v, what, {"period", "blocks", "jitter_warn", "rt_priority", "cpu"})) {
+            for (const auto& [k, x] : entries(v, what, keys_of("group"))) {
                 if (k == "period") {
                     if (auto d = duration(x, what + " period")) {
                         has_period = true;
@@ -1437,7 +1408,7 @@ private:
             if (t.IsScalar()) {
                 rp.topic = t.Scalar();
             } else {
-                for (const auto& [k, x] : entries(t, tw, {"topic", "stamp", "qos", "static"})) {
+                for (const auto& [k, x] : entries(t, tw, keys_of("topic"))) {
                     if (k == "topic") {
                         if (auto s = scalar(x, tw + " topic")) rp.topic = *s;
                     } else if (k == "static") {
@@ -1455,7 +1426,7 @@ private:
                             for (const auto& [sn, sv] : stamps)
                                 if (sn == *s) rp.stamp = sv;
                     } else {
-                        for (const auto& [qk, qx] : entries(x, tw + " qos", {"reliability", "depth", "durability"})) {
+                        for (const auto& [qk, qx] : entries(x, tw + " qos", keys_of("topic qos"))) {
                             if (qk == "reliability") {
                                 if (auto s = choice(qx, tw + " qos reliability", {"reliable", "best_effort"}))
                                     rp.qos.reliability = *s == "reliable" ? Reliability::reliable
@@ -1478,7 +1449,7 @@ private:
     void service(const YAML::Node& n, const std::string& what, GraphSpec::Block& b) {
         const std::string sw = what + " service";
         bool has_name = false;
-        for (const auto& [k, x] : entries(n, sw, {"name", "timeout", "max_inflight"})) {
+        for (const auto& [k, x] : entries(n, sw, keys_of("service"))) {
             if (k == "name") {
                 if (auto s = scalar(x, sw + " name")) {
                     b.service.name = *s;
@@ -1518,10 +1489,7 @@ private:
             ResourceSpec spec;
             bool has_type = false;
             std::optional<YAML::Node> max_retained;
-            for (const auto& [k, x] :
-                 entries(r, rw,
-                         {"type", "policy", "max_retained_tiles", "store", "plugin", "create_if_missing",
-                          "backup_on_open", "keep", "after_crash", "copy_on_open", "validate"})) {
+            for (const auto& [k, x] : entries(r, rw, keys_of("resource"))) {
                 if (k == "plugin") {
                     if (auto s = scalar(x, rw + " plugin")) spec.plugin = *s;
                 } else if (k == "store") {
@@ -1614,7 +1582,7 @@ private:
                 }
             } else {
                 bool has_from = false, has_to = false;
-                for (const auto& [k, x] : entries(e, "an edge", {"from", "to", "qos", "queue", "link"})) {
+                for (const auto& [k, x] : entries(e, "an edge", keys_of("edge"))) {
                     if (k == "from") {
                         if (auto s = scalar(x, "edge from")) {
                             from = *s;
@@ -1634,7 +1602,7 @@ private:
                         if (auto l = choice(x, "edge link", {"shm", "ros"})) link = *l == "shm" ? Link::shm : Link::ros;
                     } else {
                         QosOverride q;
-                        for (const auto& [qk, qx] : entries(x, "edge qos", {"reliability", "depth"})) {
+                        for (const auto& [qk, qx] : entries(x, "edge qos", keys_of("edge qos"))) {
                             if (qk == "reliability") {
                                 if (auto s = choice(qx, "edge qos reliability", {"reliable", "best_effort"}))
                                     q.reliability = *s == "reliable" ? Reliability::reliable : Reliability::best_effort;
@@ -1682,9 +1650,7 @@ private:
             bool has_output = false;
             int named = 0;  // output, resource, trace, key, probe: exactly one
             std::string probe;
-            for (const auto& [k, x] : entries(
-                     t, "a tap",
-                     {"output", "resource", "trace", "key", "probe", "period", "checkpoint", "record", "publish"})) {
+            for (const auto& [k, x] : entries(t, "a tap", keys_of("tap"))) {
                 if (k == "output" || k == "resource" || k == "trace" || k == "key" || k == "probe") ++named;
                 if (k == "probe") {  // a sub-graph instance's probe: <instance>/<name>, expanded once the graph is read
                     if (auto s = scalar(x, "tap probe")) {

@@ -452,6 +452,12 @@ TEST_CASE(sessions_on_a_project) {
     out = captured([&] { return rec(root.string(), {"prune", "--keep", "1"}); }, &code);
     CHECK(code == 0 && has(out, "would remove") && has(out, "20261109-080000_g") && has(out, "add --yes") &&
           fs::exists(runs / "20261109-080000_g"));
+    out = captured([&] { return rec(root.string(), {"prune", "--keep", "1", "--json"}); }, &code);
+    CHECK(code == 0 && has(out, "{\"fw_rec_prune\":1,\"sessions\":[{\"session\":\"20261109-080000_g\",\"dir\":") &&
+          has(out, "\"graph\":\"g\",\"size\":") && has(out, "\"recording\":false}]}") &&
+          !has(out, "20261111-090000_g"));
+    CHECK(rec(root.string(), {"prune", "--keep", "0", "--json", "--yes"}) == 2 &&
+          fs::exists(runs / "20261109-080000_g"));
     out = captured([&] { return rec(root.string(), {"recover", "20261111"}); }, &code);
     CHECK(code == 0 && has(out, "recovered") && !fs::exists(cut) &&
           fs::exists(runs / "20261111-090000_g" / "front-cc.mcap"));

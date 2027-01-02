@@ -104,7 +104,7 @@ refused(["check", "--json", "--explain", "a.graph.yaml"], "--explain is for peop
 refused(["explain"], "name a code, or --list for all of them", "explain")
 refused(["spec", "shwo"], "there is no 'shwo': schema, check, show, list or apply", "spec")
 refused(["spec", "apply", "a.cpp", "--rename", "a"], "--rename a: it takes <old>=<new>", "spec apply")
-refused(["params"], "set, diff, commit or discard?", "params")
+refused(["params"], "set, diff, commit, discard or edit?", "params")
 refused(
     ["params", "set", "config://a.yaml#/k"], "name the parameter, config://<file>#/<key>, and its value", "params set"
 )
@@ -139,6 +139,7 @@ for args in (
     ["robots", "migrate"],
     ["params", "diff"],
     ["params", "set", "config://a.yaml#/kp", "-0.5"],  # a value may start with -
+    ["params", "edit", "config://a.yaml", "kp=1"],
     ["data", "backups", "data://m.yaml"],
     ["rec", "list"],
     ["rec", "show", "x"],
@@ -169,7 +170,7 @@ check(offered("fw", "la") == {"launch"}, "completion: fw la")
 check(offered("fw", "launch", "--pro") == {"--profile"}, "completion: fw launch --pro")
 check(offered("fw", "launch", "gra") == set(), "completion: a file's name is left to bash")
 check({"schema", "check", "show", "list", "apply"} == offered("fw", "spec", ""), "completion: fw spec")
-check({"set", "diff", "commit", "discard"} == offered("fw", "params", ""), "completion: fw params")
+check({"set", "diff", "commit", "discard", "edit"} == offered("fw", "params", ""), "completion: fw params")
 check(offered("fw", "help", "do") == {"docs", "doctor"}, "completion: fw help do")
 check("type_mismatch" in offered("fw", "explain", "type"), "completion: fw explain type")
 check("fw/bool" in offered("fw", "docs", "show", "fw/b"), "completion: fw docs show fw/b")

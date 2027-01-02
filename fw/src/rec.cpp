@@ -1092,8 +1092,18 @@ int remove_sessions(const std::vector<Session>& gone, bool yes) {
     return failed || skipped ? 1 : 0;
 }
 
+// What fw rec prune --json would remove; nothing is removed
+void list_gone(const std::vector<Session>& gone) {
+    std::string out;
+    for (const auto& s : gone)
+        out += std::string(out.empty() ? "" : ",") + "{\"session\":" + json_string(s.id) +
+               ",\"dir\":" + json_string(s.dir) + ",\"graph\":" + json_string(s.graph) +
+               ",\"size\":" + std::to_string(s.size) + ",\"recording\":" + (s.recording ? "true" : "false") + "}";
+    std::printf("{\"fw_rec_prune\":1,\"sessions\":[%s]}\n", out.c_str());
+}
+
 int rec_prune(const Project& p, std::optional<std::int64_t> older, std::optional<long> keep, const std::string& graph,
-              bool yes) {
+              bool yes, bool json) {
     auto all = sessions(p, nullptr);  // newest first
     std::vector<Session> gone;
     long kept = 0;
@@ -1103,6 +1113,10 @@ int rec_prune(const Project& p, std::optional<std::int64_t> older, std::optional
         if (keep) drop = kept++ >= *keep;
         if (older && s.start < *older) drop = true;
         if (drop) gone.push_back(std::move(s));
+    }
+    if (json) {
+        list_gone(gone);
+        return 0;
     }
     return remove_sessions(gone, yes);
 }
@@ -1236,7 +1250,7 @@ const char* const kRecUsage =
     "fw rec note <session> <text> [--root <project>] [--runtime-dir <dir>]\n"
     "fw rec recover <session> [--root <project>] [--runtime-dir <dir>]\n"
     "fw rec rm <session> [--yes] [--root <project>] [--runtime-dir <dir>]\n"
-    "fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes] [--root <project>]\n"
+    "fw rec prune (--older-than <time> | --keep <n>) [--graph <name>] [--yes | --json] [--root <project>]\n"
     "             [--runtime-dir <dir>]\n";
 
 int rec_command(int argc, char** argv, const std::string& default_root) {
@@ -1292,6 +1306,8 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
                                          : "give the text");
     if (sub == "prune" && !older && !keep)
         return bad_usage(kRecUsage, command, "say what goes: --older-than or --keep");
+    if (sub == "prune" && yes && json)
+        return bad_usage(kRecUsage, command, "--json lists what would go, and --yes removes it: one of them");
     if (sub == "topics") return rec_topics(args, json);
     // Where recordings may be: the project's, FW_RUNTIME_DIR's, the package's runtime folder;
     // --all: every package's runtime folder; --runtime-dir: only that one
@@ -1332,7 +1348,7 @@ int rec_command(int argc, char** argv, const std::string& default_root) {
     if (sub == "note") return rec_note(p, args[0], internal::joined({args.begin() + 1, args.end()}, " "));
     if (sub == "recover") return rec_recover(p, args[0]);
     if (sub == "mv") return rec_mv(p, args[0], args[1]);
-    if (sub == "prune") return rec_prune(p, older, keep, graph, yes);
+    if (sub == "prune") return rec_prune(p, older, keep, graph, yes, json);
     const auto s = find_session(p, args[0]);
     return s ? remove_sessions({*s}, yes) : 1;
 }

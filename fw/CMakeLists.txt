@@ -224,6 +224,7 @@ add_executable(fw
   tools/fw/bt.cpp
   tools/fw/data.cpp
   tools/fw/params.cpp
+  tools/fw/params_edit.cpp
   tools/fw/docs.cpp
   tools/fw/doctor.cpp
   tools/fw/explain.cpp
@@ -645,6 +646,9 @@ if(BUILD_TESTING)
   add_executable(test_yaml_edit tests/test_yaml_edit.cpp)
   target_link_libraries(test_yaml_edit PRIVATE fw_graph)
   add_test(NAME yaml_edit COMMAND test_yaml_edit)
+  add_executable(test_file_keys tests/test_file_keys.cpp)  # src/file_keys.hpp against tests/fixtures/*_keys.yaml
+  target_link_libraries(test_file_keys PRIVATE fw_graph ${FW_YAML_TARGET})
+  add_test(NAME file_keys COMMAND test_file_keys ${CMAKE_CURRENT_SOURCE_DIR})
   add_executable(test_damaged_files tests/test_damaged_files.cpp)
   target_link_libraries(test_damaged_files PRIVATE fw_graph fw_bt_xml fw_rec ${FW_MCAP_TARGET})
   add_test(NAME damaged_files COMMAND test_damaged_files ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1178,6 +1182,11 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_tree.py $<TARGET_FILE:fw>
                 ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/fw_tree_scratch)
       set_tests_properties(fw_tree PROPERTIES TIMEOUT 120)
+      # fw params edit: the files of config/, with nothing that runs
+      add_test(NAME fw_params_edit
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_params_edit.py $<TARGET_FILE:fw>
+                ${CMAKE_CURRENT_BINARY_DIR}/fw_params_edit_scratch)
+      set_tests_properties(fw_params_edit PROPERTIES TIMEOUT 120)
       # fw ps, stop, stats, tap, crashes and build
       add_test(NAME fw_running
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fw_running.py $<TARGET_FILE:fw>
@@ -1228,7 +1237,7 @@ endif()
 # the docs' and these, which run no box: a new test has it until it is named here.
 set(fw_untimed_tests "^(compile_fail\\..*|fw_spec.*|fw_scaffold|fw_add_test|fw_check_json|fw_explain|fw_bt|bt_cpp_interop|manifest|\
 manifest_ros|rules|line_ends|full_disk|viewer_fixture|sim_mock_motor|sim_mock_distro|register|class_register|bt_register|bt_tree|bt_xml|rec|pending|params|\
-graph_file|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph|docs_parity|audit_verify)$")
+graph_file|file_keys|runtime_dir|stats_json|text|memory|damaged_files|cli_arguments|yaml_edit|tiled_map|ros_types|loader|subgraph|docs_parity|audit_verify)$")
 if(BUILD_TESTING)
   get_property(fw_all_tests DIRECTORY PROPERTY TESTS)
   set(fw_domain 1)

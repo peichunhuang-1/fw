@@ -389,6 +389,7 @@ int data(int argc, char** argv);
 
 // params.cpp
 int params(int argc, char** argv);
+int params_edit(int argc, char** argv);  // what follows fw params edit
 
 // graph.cpp
 int graph(int argc, char** argv);

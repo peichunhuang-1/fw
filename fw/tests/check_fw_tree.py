@@ -252,6 +252,7 @@ TALL = tall(LINES)
 check(yaml.safe_load(TALL) == yaml.safe_load(LINES) == yaml.safe_load(FLOW), "the files mean the same")
 check(TALL.count(">-   #@") > 5, TALL)
 trees.comments((LINES, FLOW, TALL), COMMENT_CASES)
+trees.keys()
 
 
 # ---- The command ----

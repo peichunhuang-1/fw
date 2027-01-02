@@ -216,6 +216,60 @@
   ]
  },
  {
+  "op": "set_edge_link",
+  "about": "how a connection between boxes travels",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "block.port, a resource or a URI"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "block.port or a URI"
+   },
+   {
+    "name": "link",
+    "kind": "text",
+    "required": false,
+    "about": "shm or ros; empty: the run's profile decides"
+   }
+  ]
+ },
+ {
+  "op": "set_edge_queue",
+  "about": "the queue of a connection into a URI",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "block.port, a resource or a URI"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "block.port or a URI"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "empty or left out: taken out"
+   },
+   {
+    "name": "policy",
+    "kind": "text",
+    "required": false,
+    "about": "drop_oldest or drop_newest; empty: taken out"
+   }
+  ]
+ },
+ {
   "op": "set_queue",
   "about": "an input's queue",
   "parameters": [
@@ -266,6 +320,60 @@
     "kind": "text",
     "required": false,
     "about": "how long restart waits first"
+   }
+  ]
+ },
+ {
+  "op": "set_block",
+  "about": "a setting of a block that is a single value",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "threads, period, actuate, op, max_restarts or restart_window"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_input",
+  "about": "a setting of a block's input",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "port",
+    "kind": "text",
+    "required": true,
+    "about": "its port"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "max_wait, input_timeout, watchdog or init"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
    }
   ]
  },
@@ -468,6 +576,36 @@
   ]
  },
  {
+  "op": "set_tap_option",
+  "about": "how often a tap of the file is sampled, or writes its whole state",
+  "parameters": [
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "resource or trace"
+   },
+   {
+    "name": "ref",
+    "kind": "text",
+    "required": true,
+    "about": "the resource, or the tree"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "period (a resource's) or checkpoint (a trace's)"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
   "op": "add_box",
   "about": "an empty box",
   "parameters": [
@@ -518,6 +656,66 @@
     "kind": "text",
     "required": false,
     "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_on_crash",
+  "about": "what happens when a box's process crashes",
+  "parameters": [
+   {
+    "name": "box",
+    "kind": "text",
+    "required": true,
+    "about": "the box"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": true,
+    "about": "report or restart"
+   },
+   {
+    "name": "backoff",
+    "kind": "text",
+    "required": false,
+    "about": "how long restart waits first"
+   }
+  ]
+ },
+ {
+  "op": "set_priority",
+  "about": "the priority of a box's process",
+  "parameters": [
+   {
+    "name": "box",
+    "kind": "text",
+    "required": true,
+    "about": "the box"
+   },
+   {
+    "name": "nice",
+    "kind": "number",
+    "required": false,
+    "about": "-20 to 19; empty: taken out, as the others"
+   },
+   {
+    "name": "realtime",
+    "kind": "number",
+    "required": false,
+    "about": "1 to 99, in place of nice"
+   },
+   {
+    "name": "cpus",
+    "kind": "list",
+    "required": false,
+    "about": "the CPUs its process runs on"
+   },
+   {
+    "name": "lock_memory",
+    "kind": "flag",
+    "required": false,
+    "about": "its memory is never paged out"
    }
   ]
  },
@@ -578,6 +776,24 @@
     "kind": "number",
     "required": false,
     "about": "the CPU it is pinned to"
+   }
+  ]
+ },
+ {
+  "op": "rename_group",
+  "about": "a group",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "the group"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
    }
   ]
  },
@@ -643,13 +859,25 @@
     "name": "key",
     "kind": "text",
     "required": true,
-    "about": "mode"
+    "about": "mode, cores or ros_distro"
    },
    {
     "name": "value",
     "kind": "text",
     "required": false,
-    "about": "service or job; empty: taken out"
+    "about": "service or job; the cores of the machine it is for; its ROS distribution; empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_description",
+  "about": "what a sub-graph file says it does",
+  "parameters": [
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
    }
   ]
  },
@@ -728,6 +956,18 @@
     "kind": "text",
     "required": false,
     "about": "the world's"
+   }
+  ]
+ },
+ {
+  "op": "rename_robot",
+  "about": "the graph's robot, in the connections to its hardware too",
+  "parameters": [
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
    }
   ]
  },
@@ -829,7 +1069,7 @@
     "name": "side",
     "kind": "text",
     "required": true,
-    "about": "inputs, outputs, resources, calls or serves"
+    "about": "inputs, outputs, resources, calls, serves or sim"
    },
    {
     "name": "name",
@@ -842,6 +1082,24 @@
     "kind": "text",
     "required": true,
     "about": "the inner block.port"
+   }
+  ]
+ },
+ {
+  "op": "rename_port",
+  "about": "a port of a sub-graph file; the graphs that place it are not changed",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "the port"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
    }
   ]
  },

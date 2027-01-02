@@ -140,6 +140,8 @@ private:
                 const std::string& line) const;
     std::string nested_lines(const std::vector<std::string>& path, const std::string& line, std::size_t column) const;
     std::string flow_text(const Node& n, std::size_t from, std::size_t indent) const;
+    // [start, end) on one line, where n is what may have texts over several in it: each of those in quotes, with \n
+    std::string on_one_line(const Node& n, std::size_t start, std::size_t end) const;
     std::string flow_scalar(const Node& n, bool requote) const;
 };
 

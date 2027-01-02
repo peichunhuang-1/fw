@@ -11,6 +11,7 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "file_keys.hpp"
 #include "sha256.hpp"
 #include "text.hpp"
 #include "tree_nodes.hpp"
@@ -22,6 +23,8 @@ namespace {
 namespace fs = std::filesystem;
 using internal::Builtin;
 using internal::find_builtin;
+
+const std::vector<std::string>& keys_of(const std::string& of) { return internal::tree_file_keys().at(of); }
 
 // A tree file's path: relative to graphs/ or pkg://<pkg>/<rel>.tree.yaml, ends with .tree.yaml, no ..
 std::string path_problem(const std::string& p) {
@@ -108,9 +111,7 @@ public:
         }
         bool has_version = false, has_root = false;
         std::optional<YAML::Node> sync_at;
-        for (const auto& [k, v] :
-             entries(root, "the tree file",
-                     {"version", "inputs", "outputs", "resources", "blackboard", "tick", "sync", "root"})) {
+        for (const auto& [k, v] : entries(root, "the tree file", keys_of("tree"))) {
             if (k == "version") {
                 has_version = true;
                 if (auto n = integer(v, "version"))
@@ -119,14 +120,14 @@ public:
             } else if (k == "inputs") {
                 inputs(v, *t);
             } else if (k == "outputs") {
-                ports(v, "outputs", t->outputs, false);
+                ports(v, "outputs", t->outputs);
             } else if (k == "resources") {
-                ports(v, "resources", t->resources, false);
+                ports(v, "resources", t->resources);
             } else if (k == "blackboard") {
-                ports(v, "blackboard", t->blackboard, true);
+                ports(v, "blackboard", t->blackboard);
             } else if (k == "tick") {
                 root_only(*t, "tick", v);
-                for (const auto& [tk, tv] : entries(v, "tick", {"period"}))
+                for (const auto& [tk, tv] : entries(v, "tick", keys_of("tick")))
                     if (auto d = duration(tv, "tick period")) {
                         if (d->count() <= 0) error(tv, "tick period must be greater than 0");
                         else t->tick_period = *d;
@@ -213,7 +214,7 @@ private:
             if (!key_name(v, name, "input")) continue;
             bool has_type = false;
             std::optional<YAML::Node> queue_at, init_at;
-            for (const auto& [k, x] : entries(v, what, {"type", "mode", "queue", "init"})) {
+            for (const auto& [k, x] : entries(v, what, keys_of("input"))) {
                 if (k == "type") {
                     if (auto s = scalar(x, what + " type")) {
                         p.type = *s;
@@ -255,7 +256,7 @@ private:
         }
     }
 
-    void ports(const YAML::Node& n, const std::string& section, std::vector<TreePort>& out, bool with_init) {
+    void ports(const YAML::Node& n, const std::string& section, std::vector<TreePort>& out) {
         const std::string one = section == "blackboard" ? "key" : section == "outputs" ? "output" : "resource";
         for (const auto& [name, v] : entries(n, section, all_keys(n))) {
             const std::string what = one + " '" + name + "'";
@@ -264,9 +265,7 @@ private:
             std::tie(p.line, p.column) = pos(v);
             if (!key_name(v, name, one)) continue;
             bool has_type = false;
-            std::vector<std::string> known = {"type"};
-            if (with_init) known.push_back("init");
-            for (const auto& [k, x] : entries(v, what, known)) {
+            for (const auto& [k, x] : entries(v, what, keys_of(one))) {
                 if (k == "type") {
                     if (auto s = scalar(x, what + " type")) {
                         p.type = *s;
@@ -284,7 +283,7 @@ private:
     void sync(const YAML::Node& n, TreeSpec& t) {
         t.has_sync = true;
         bool any = false;
-        for (const auto& [k, x] : entries(n, "sync", {"slop", "exact"})) {
+        for (const auto& [k, x] : entries(n, "sync", keys_of("sync"))) {
             any = true;
             if (k == "slop") {
                 if (auto d = duration(x, "sync slop")) {

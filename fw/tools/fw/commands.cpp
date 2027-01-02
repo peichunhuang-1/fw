@@ -147,13 +147,17 @@ const std::vector<Command>& commands() {
          "fw crashes [<graph>] [--json]\n"
          "fw crashes <graph> --clear\n",
          ""},
-        {"params", kRuntime, "set|diff|commit|discard", "Inspect and commit runtime parameter changes", params,
+        {"params", kRuntime, "set|diff|commit|discard|edit", "Try, commit and write parameters", params,
          "fw params set [--runtime-dir <dir>] [--root <project>] [<instance>:]config://<file>#/<key> <value>\n"
          "fw params diff|commit|discard [--runtime-dir <dir>] [--group <g>] [--root <project>]\n"
-         "          [config://<file>[#/<scope>]]\n",
-         "The value is YAML: 2.5, true, [1, 2], \"text\".\n"},
+         "          [config://<file>[#/<scope>]]\n"
+         "fw params edit [--runtime-dir <dir>] [--root <project>] config://<file>[#/<scope>] <key>=<value>...\n"
+         "fw params edit --json                           for editors: the text and the edits on stdin\n",
+         "The value is YAML: 2.5, true, [1, 2], \"text\". set changes what runs, and commit writes it into the file;\n"
+         "edit writes into the file, whether anything runs or not. A key in a map is <map>/<key>. An empty value\n"
+         "(<key>=) takes the key out of the file, so that its DEFAULT holds.\n"},
         {"data", kRuntime, "backups|restore", "Manage data:// backups", data,
-         "fw data backups data://<file> [--root <project>]\n"
+         "fw data backups data://<file> [--json] [--root <project>]\n"
          "fw data restore data://<file> --backup <n> [--root <project>]\n",
          "n comes from fw data backups; the boxes using the file are stopped.\n"},
         {"bt", kRuntime, "import|export|trace", "Import/export BT.CPP XML or inspect BT MCAP traces", bt,

@@ -84,7 +84,10 @@ fw sim world [<graph>] [--instance <name>] [--timeout <s>] [--json]
                                                 looks at the running simulated world; starts nothing
 fw params set [--runtime-dir <dir>] [<instance>:]'config://<file>#/<key>' <value>
 fw params diff | commit | discard [--runtime-dir <dir>] [--group <g>] [config://<file>]
-fw data backups data://<file>
+fw params edit [--runtime-dir <dir>] config://<file>[#/<path>] <key>=<value>...
+                                                writes values into the file, whether anything runs or not
+fw params edit --json                           for editors: the text and the edits on stdin
+fw data backups data://<file> [--json]
 fw data restore data://<file> --backup <n>
 fw rec list [--graph <g>] [--since <t>] [--all] [--runtime-dir <dir>] [--json]
 fw rec show <session> [--json]
@@ -93,7 +96,7 @@ fw rec mv <session> <new name>
 fw rec note <session> <text>
 fw rec recover <session>
 fw rec rm <session> [--yes]
-fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes]
+fw rec prune --keep <n> | --older-than <t> [--graph <g>] [--yes | --json]
 fw bt import <file.xml> <dir under graphs/> [--force] [--json]
 fw bt export <tree.yaml> [-o <file.xml>] [--json]
 fw bt trace <file.mcap> [--block <b>] [--at <seconds>] [--json]
@@ -163,6 +166,10 @@ The `<robot>` of `fw robots diff` and `fw robots sync` is a robot's name, or its
 `fw docs` (or `fw docs --path`) prints the folder of the documentation installed with this fw version (`share/fw/docs`; `en/` holds the English pages). The environment variable `FW_DOCS_DIR` overrides it. The Claude Code skill that `fw new` writes (`.claude/skills/fw/SKILL.md`) reads the documentation from there, so it always matches the framework the project builds against. `fw docs generate` combines Doxygen XML with `FW_REGISTER_TYPE`, `FW_PARAMS`, `FW_HARDWARE`, `FW_ENUM`, and the built manifest (when present) to generate ROS Message Wiki Markdown, offline searchable HTML, and `docs_index.json` from `types/` and `params/` (default output: `.fw/docs`); the blocks, sub-graphs and trees in them come from the package's manifest (the installed one, or the one `--manifest` names; `fw_add_blocks()` passes the one just built). `fw docs list` and `fw docs show <id-or-name> [--expand]` query the current project, installed packages' `share/<pkg>/docs/docs_index.json` along `AMENT_PREFIX_PATH`, and built-in `fw` API docs (`share/fw/docs/api/`), with `--json` for AI agents and tools.
 
 `fw doctor [--json]` checks `ROS_DISTRO`, the RMW and `ROS_DOMAIN_ID` ([The RMW](../concepts/boxes-ros.md#the-rmw)), `AMENT_PREFIX_PATH` order, `doxygen` availability, documentation paths, and discovered `fw` packages. `fw packages [--json]` prints the `AMENT_PREFIX_PATH` overlay precedence, every discovered `fw` package's version and ABI status, and any shadowed lower-priority installations. `fw pack` builds in Release mode (as many compile jobs as CPU cores; set `CMAKE_BUILD_PARALLEL_LEVEL` to override, lower when memory runs out) and exports a reproducible Debian package (`ros-<distro>-<pkg-kebab>_<ver>_<arch>.deb`, default prefix `/opt/ros/<distro>`) containing headers, `<pkg>::types`, block libraries, subgraphs, behavior trees, root graphs, launch files, read-only default `config/`, and Doxygen docs; it stops before building, listing them, when files under `graphs/` use other installed fw packages (`pkg://`, block types, URI prefixes) that `package.xml` does not name ([A .deb's dependencies](../concepts/versioning.md#a-debs-dependencies)); when running an installed package standalone, writable state (`out://`, `state://`, `data://`, `config://` overlay, `.fw/`) is separated into `FW_RUNTIME_DIR` (default `${XDG_DATA_HOME:-$HOME/.local/share}/fw/<pkg>`, overridable via `--runtime-dir` or `runtime_dir:=`). `fw completion bash|zsh` prints a shell completion script (`/opt/fw/setup.bash` loads bash completion automatically in interactive shells); it completes commands, subcommands and options, and file names elsewhere. Every command accepts `--help` / `-h` and `fw help <command>` (exit code 0). With a wrong argument, the first line says what is wrong, and the usage of that command follows (exit code 2).
+
+`fw params edit config://<file> <key>=<value>...` writes values into a file of `config/` with nothing that runs; `fw params set` is for a graph that does. A key may be a path (`left/kp`), a value is YAML (`limits=[1, 2]`), and `<key>=` with nothing after it takes the key out of the file. The comments stay, and a file or a key that is not there is made. It does not know the structure that reads the file, so a wrong name or a value outside its `RANGE` is found by `fw check`.
+
+`--json` after `fw data backups` lists each backup for a program, and after `fw rec prune` the sessions that would go; with it nothing is removed, so it does not go with `--yes`.
 
 `fw skill` prints the skill of this fw version; `fw skill --update` writes it to the project's `.claude/skills/fw/SKILL.md`, replacing the version an older fw wrote, and changes nothing when the content is the same. Run it once after upgrading fw. The file is managed by fw, and `--update` overwrites manual changes; put the project's own instructions for Claude Code in `CLAUDE.md`.
 

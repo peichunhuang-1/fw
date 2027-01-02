@@ -1,0 +1,277 @@
+# Every key a graph or a sub-graph file may have, by the place it is in (src/file_keys.hpp), and the operations of
+# fw graph edit that write it, or why none does. What the text can say, a command can write, and the editor too:
+# - test_file_keys.cpp holds the places and their keys to the ones the files' readers know
+# - check_fw_graph.py does the operations on the place's file, and the key is then at the place, which it was not before
+# - editor/test/unit_keys.ts says for each what on the canvas sends it
+graph:
+  file: |
+    version: 1
+    ros_distro: humble
+  at: []
+  keys:
+    version: fw graph new writes it, and the format has one version
+    ros_distro:
+      file: "version: 1\n"
+      ops: [{ op: set_graph, key: ros_distro, value: jazzy }]
+    use_sim_time: [{ op: set_sim_time, "on": true }]
+    mode: [{ op: set_graph, key: mode, value: job }]
+    cores: [{ op: set_graph, key: cores, value: "4" }]
+    boxes: [{ op: add_box, name: main }]
+    edges: [{ op: connect, from: a.x, to: b.x }]
+    taps:
+      - { op: add_block, name: a, kind: driver, type: x }
+      - { op: set_tap, kind: output, ref: a.x, switch: publish, "on": true }
+    resources: a resource is a box's, and fw check says so of one written here
+    groups:
+      - { op: add_block, name: a, kind: driver, type: x }
+      - { op: add_group, name: g, blocks: [a], period: 1ms }
+    sim: [{ op: set_sim, key: mode, value: lockstep }]
+    robots: [{ op: add_robot, kind: rover }]
+
+sub-graph:
+  subgraph: true
+  file: |
+    version: 1
+  at: []
+  keys:
+    version: the operations write it into a file without one, and the format has one version
+    description: [{ op: set_description, value: What it does }]
+    blocks: [{ op: add_block, name: a, kind: driver, type: x }]
+    resources: [{ op: add_resource, name: r, type: x/Y }]
+    groups:
+      - { op: add_block, name: a, kind: driver, type: x }
+      - { op: add_group, name: g, blocks: [a], period: 1ms }
+    edges: [{ op: connect, from: a.x, to: b.x }]
+    ports: [{ op: add_port, side: inputs, name: i, end: a.x }]
+    probes: [{ op: add_probe, probe: p, entries: [a.x] }]
+
+box:
+  file: |
+    version: 1
+    boxes:
+      main: {}
+  at: [boxes, main]
+  keys:
+    blocks: [{ op: add_block, box: main, name: a, kind: driver, type: x }]
+    workers: [{ op: set_box, box: main, key: workers, value: "2" }]
+    priority: [{ op: set_priority, box: main, nice: 5 }]
+    stop_timeout: [{ op: set_box, box: main, key: stop_timeout, value: 3s }]
+    eos_timeout: [{ op: set_box, box: main, key: eos_timeout, value: 3s }]
+    connect_timeout: [{ op: set_box, box: main, key: connect_timeout, value: 3s }]
+    stats_window: [{ op: set_box, box: main, key: stats_window, value: 3s }]
+    detection_min_samples: [{ op: set_box, box: main, key: detection_min_samples, value: "50" }]
+    tap_record: [{ op: set_box, box: main, key: tap_record, value: "true" }]
+    tap_queue: [{ op: set_box, box: main, key: tap_queue, value: "64" }]
+    on_crash: [{ op: set_on_crash, box: main, value: restart, backoff: 1s }]
+    restart_backoff: [{ op: set_on_crash, box: main, value: restart, backoff: 1s }]
+    max_restarts: [{ op: set_box, box: main, key: max_restarts, value: "3" }]
+    restart_window: [{ op: set_box, box: main, key: restart_window, value: 30s }]
+    resources: [{ op: add_resource, box: main, name: r, type: x/Y }]
+
+priority:
+  file: |
+    version: 1
+    boxes:
+      main: {}
+  at: [boxes, main, priority]
+  keys:
+    nice: [{ op: set_priority, box: main, nice: 5 }]
+    realtime: [{ op: set_priority, box: main, realtime: 50 }]
+    cpus: [{ op: set_priority, box: main, cpus: ["2"] }]
+    lock_memory: [{ op: set_priority, box: main, lock_memory: true }]
+
+block:
+  file: |
+    version: 1
+    robots: { rover: {} }
+    boxes:
+      main:
+        blocks:
+          b: { algorithm: x }
+  at: [boxes, main, blocks, b]
+  keys:
+    algorithm:
+      file: &no_block |
+        version: 1
+        boxes: { main: { blocks: {} } }
+      ops: [{ op: add_block, name: b, kind: algorithm, type: x }]
+    driver: [{ op: replace_block, block: b, kind: driver, type: x }]
+    device: [{ op: replace_block, block: b, kind: device, type: x }]
+    ros:
+      file: *no_block
+      ops: [{ op: add_block, name: b, kind: ros, type: goal_in, topics: { goal: /goal } }]
+    tree: [{ op: replace_block, block: b, kind: tree, type: trees/t.tree.yaml }]
+    transport: such blocks are not made yet, and fw check says so
+    threads: [{ op: set_block, block: b, key: threads, value: "2" }]
+    queue: [{ op: set_queue, block: b, port: x, depth: 4 }]
+    max_wait: [{ op: set_input, block: b, port: x, key: max_wait, value: 50ms }]
+    topics:
+      file: *no_block
+      ops: [{ op: add_block, name: b, kind: ros, type: goal_in, topics: { goal: /goal } }]
+    service:
+      file: *no_block
+      ops: [{ op: add_block, name: b, kind: ros, type: reset_in, service: /reset }]
+    file: [{ op: set_files, block: b, files: [data://a.mcap] }]
+    on_error: [{ op: set_on_error, block: b, value: stop_box }]
+    restart_backoff: [{ op: set_on_error, block: b, value: restart, backoff: 1s }]
+    max_restarts: [{ op: set_block, block: b, key: max_restarts, value: "3" }]
+    restart_window: [{ op: set_block, block: b, key: restart_window, value: 30s }]
+    input_timeout: [{ op: set_input, block: b, port: x, key: input_timeout, value: 1s }]
+    init: [{ op: set_input, block: b, port: x, key: init, value: "true" }]
+    op: [{ op: set_block, block: b, key: op, value: gt }]
+    watchdog: [{ op: set_input, block: b, port: x, key: watchdog, value: 200ms }]
+    actuate: [{ op: set_block, block: b, key: actuate, value: latest }]
+    period: [{ op: set_block, block: b, key: period, value: 10ms }]
+    sim: [{ op: bind_sim, block: b, port: x, resource: wheels }]
+    targets: [{ op: set_targets, block: b, targets: [real] }]
+    hardware: [{ op: map_hardware, block: b, field: max_speed, entry: max_wheel }]
+    robot: a graph has one robot, which is the block's without it
+
+instance:
+  file: |
+    version: 1
+    robots: { rover: {} }
+    boxes: { main: { blocks: { left: { subgraph: subgraphs/drive.subgraph.yaml } } } }
+  at: [boxes, main, blocks, left]
+  keys:
+    subgraph:
+      file: *no_block
+      ops: [{ op: add_block, name: left, kind: subgraph, type: subgraphs/drive.subgraph.yaml }]
+    hardware: [{ op: map_hardware, block: left, field: max_speed, entry: max_wheel }]
+    sim: [{ op: bind_sim, block: left, port: x, resource: wheels }]
+
+queue:
+  file: |
+    version: 1
+    boxes: { main: { blocks: { b: { algorithm: x } } } }
+  at: [boxes, main, blocks, b, queue, x]
+  keys:
+    depth: [{ op: set_queue, block: b, port: x, depth: 4, policy: drop_newest }]
+    policy: [{ op: set_queue, block: b, port: x, depth: 4, policy: drop_newest }]
+
+topic:
+  file: &scans |
+    version: 1
+    boxes: { main: { blocks: { b: { ros: scans_in, topics: { front: /front } } } } }
+  at: [boxes, main, blocks, b, topics, front]
+  keys:
+    topic: [{ op: set_topic_options, block: b, port: front, depth: 5 }]
+    stamp: [{ op: set_topic_options, block: b, port: front, stamp: receive }]
+    qos: [{ op: set_topic_options, block: b, port: front, depth: 5 }]
+    static: [{ op: set_topic_options, block: b, port: front, static: true }]
+
+topic qos:
+  file: *scans
+  at: [boxes, main, blocks, b, topics, front, qos]
+  keys:
+    reliability: [{ op: set_topic_options, block: b, port: front, reliability: reliable }]
+    depth: [{ op: set_topic_options, block: b, port: front, depth: 5 }]
+    durability: [{ op: set_topic_options, block: b, port: front, durability: transient_local }]
+
+service:
+  file: |
+    version: 1
+    boxes: { main: { blocks: { b: { ros: reset_in } } } }
+  at: [boxes, main, blocks, b, service]
+  keys:
+    name: [{ op: set_ros, block: b, map: service, key: name, value: /reset }]
+    timeout: [{ op: set_service_option, block: b, key: timeout, value: 2s }]
+    max_inflight: [{ op: set_service_option, block: b, key: max_inflight, value: "4" }]
+
+resource:
+  file: |
+    version: 1
+    boxes: { main: { resources: { r: {} } } }
+  at: [boxes, main, resources, r]
+  keys:
+    type: [{ op: set_resource, resource: r, key: type, value: x/Y }]
+    policy: [{ op: set_resource, resource: r, key: policy, value: reject }]
+    max_retained_tiles: [{ op: set_resource, resource: r, key: max_retained_tiles, value: "100" }]
+    store: [{ op: set_resource, resource: r, key: store, value: "data://map" }]
+    plugin: [{ op: set_resource, resource: r, key: plugin, value: x/Sqlite }]
+    create_if_missing: [{ op: set_resource, resource: r, key: create_if_missing, value: "true" }]
+    backup_on_open: [{ op: set_resource, resource: r, key: backup_on_open, value: "true" }]
+    keep: [{ op: set_resource, resource: r, key: keep, value: "3" }]
+    after_crash: [{ op: set_resource, resource: r, key: after_crash, value: restore }]
+    copy_on_open: [{ op: set_resource, resource: r, key: copy_on_open, value: "false" }]
+    validate: [{ op: set_resource, resource: r, key: validate, value: x/valid }]
+
+edge:
+  file: &edge |
+    version: 1
+    edges: [a.x -> b.x]
+  at: [edges, 0]
+  keys:
+    from: [{ op: set_edge_qos, from: a.x, to: b.x, depth: 4 }]
+    to: [{ op: set_edge_qos, from: a.x, to: b.x, depth: 4 }]
+    qos: [{ op: set_edge_qos, from: a.x, to: b.x, depth: 4 }]
+    queue: [{ op: set_edge_queue, from: a.x, to: b.x, depth: 4 }]
+    link: [{ op: set_edge_link, from: a.x, to: b.x, link: ros }]
+
+edge qos:
+  file: *edge
+  at: [edges, 0, qos]
+  keys:
+    reliability: [{ op: set_edge_qos, from: a.x, to: b.x, reliability: reliable }]
+    depth: [{ op: set_edge_qos, from: a.x, to: b.x, depth: 4 }]
+
+tap:
+  file: |
+    version: 1
+    boxes: { main: { tap_record: true, blocks: { b: { tree: trees/t.tree.yaml } }, resources: { r: { type: x/Y } } } }
+  at: [taps, 0]
+  keys:
+    output: [{ op: set_tap, kind: output, ref: b.x, switch: publish, "on": true }]
+    resource: [{ op: set_tap, kind: resource, ref: r, switch: publish, "on": true, period: 1s }]
+    trace: [{ op: set_tap, kind: trace, ref: b, switch: publish, "on": true }]
+    key: [{ op: set_tap, kind: key, ref: b/goal, switch: publish, "on": true }]
+    probe: [{ op: set_tap, kind: probe, ref: b/debug, switch: publish, "on": true }]
+    period: [{ op: set_tap, kind: resource, ref: r, switch: publish, "on": true, period: 1s }]
+    checkpoint:
+      - { op: set_tap, kind: trace, ref: b, switch: publish, "on": true }
+      - { op: set_tap_option, kind: trace, ref: b, key: checkpoint, value: 5s }
+    record: [{ op: set_tap, kind: output, ref: b.x, switch: record, "on": true }]
+    publish: [{ op: set_tap, kind: output, ref: b.x, switch: publish, "on": true }]
+
+group:
+  file: |
+    version: 1
+    boxes: { main: { blocks: { b: { algorithm: x } } } }
+  at: [groups, g]
+  keys:
+    period: &group [{ op: add_group, name: g, blocks: [b], period: 1ms, jitter_warn: 1ms, rt_priority: 50, cpu: 2 }]
+    blocks: *group
+    jitter_warn: *group
+    rt_priority: *group
+    cpu: *group
+
+sim:
+  file: |
+    version: 1
+  at: [sim]
+  keys:
+    mode: [{ op: set_sim, key: mode, value: lockstep }]
+    step_timeout: [{ op: set_sim, key: step_timeout, value: 1s }]
+
+robot:
+  file: |
+    version: 1
+  at: [robots, rover]
+  keys:
+    kind: &robot [{ op: add_robot, kind: rover, name: rover, path: robots/rover, instance: rover_2 }]
+    path: *robot
+    instance: *robot
+
+ports:
+  subgraph: true
+  file: |
+    version: 1
+    blocks: { b: { algorithm: x } }
+  at: [ports]
+  keys:
+    inputs: [{ op: add_port, side: inputs, name: p, end: b.x }]
+    outputs: [{ op: add_port, side: outputs, name: p, end: b.x }]
+    resources: [{ op: add_port, side: resources, name: p, end: b.x }]
+    calls: [{ op: add_port, side: calls, name: p, end: b.x }]
+    serves: [{ op: add_port, side: serves, name: p, end: b.x }]
+    sim: [{ op: add_port, side: sim, name: p, end: b.x }]

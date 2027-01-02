@@ -10,9 +10,11 @@ int data(int argc, char** argv) {
     const std::string command = "data " + sub;
     std::string root, uri;
     std::optional<long> backup;
+    bool json = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--root" && i + 1 < argc) root = argv[++i];
+        else if (a == "--json" && sub == "backups") json = true;
         else if (a == "--backup" && sub == "restore" && i + 1 < argc) {
             std::int64_t n = 0;
             if (!fw::detail::parse_param(argv[++i], n) || n < 0)
@@ -46,6 +48,13 @@ int data(int argc, char** argv) {
     }
     if (sub == "restore") {
         std::printf("%s\n", need_str(*r, "note").c_str());
+        return 0;
+    }
+    if (json) {
+        Json list = Json::array();
+        for (const auto& b : list_of(*r, "backups"))
+            list.push_back(Json{{"name", need_str(b, "name")}, {"clean", need_bool(b, "clean")}});
+        std::printf("%s\n", Json{{"fw_data_backups", 1}, {"file", path}, {"backups", list}}.dump().c_str());
         return 0;
     }
     std::size_t n = 0;

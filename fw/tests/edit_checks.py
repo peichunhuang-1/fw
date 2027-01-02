@@ -6,6 +6,7 @@
 - comments: no edit loses a comment but of what it takes out (the rules in tools/fw/yaml_text.hpp), on files with
   comments everywhere such a file can have them.
 - command: what the command does with its arguments, files and errors, and that a refused edit leaves the file alone.
+- keys: fixtures/<graph|tree>_keys.yaml: what the file can say, an operation can write.
 - listed: fixtures/<graph|tree>_operations.json, which the editor's tests compare with what they send, is what fw has.
 """
 
@@ -55,6 +56,26 @@ def tall(text):
     return "\n".join(out)
 
 
+def on_one_line(text):
+    """The same file, each of its keys on one line: its value in { } or [ ]; None: there is no such, or all of it is
+    in one { }"""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    if not isinstance(data, dict) or not data or text.lstrip().startswith("{"):
+        return None
+    flow = {"default_flow_style": True, "sort_keys": False, "width": 1 << 30, "allow_unicode": True}
+    # {k: v} without its { }
+    out = "".join(yaml.safe_dump({k: v}, **flow).rstrip("\n")[1:-1] + "\n" for k, v in data.items())
+    return out if yaml.safe_load(out) == data else None
+
+
+def meaning(text):
+    """What the file says; PyYAML reads no tab in a text without quotes"""
+    return yaml.safe_load(text.replace("\t", " "))
+
+
 def without_comments(text):
     """Of a text whose comments are all #@<names>"""
     text = re.sub(r"(?m)^ *#@.*\n", "", text)
@@ -101,6 +122,8 @@ class EditCheck:
 
     def __init__(self, what, fw, source, scratch, update, env=None):
         self.what, self.fw, self.source, self.update, self.env = what, fw, pathlib.Path(source), update, env
+        # it is emptied: not a folder these tests are in, as one argument too many would make it
+        assert pathlib.Path(scratch).resolve() not in pathlib.Path(__file__).resolve().parents, scratch
         shutil.rmtree(scratch, ignore_errors=True)
         self.here = pathlib.Path(scratch)
         self.here.mkdir(parents=True)
@@ -151,15 +174,15 @@ class EditCheck:
                 what = f"{group['about']}: {json.dumps(asked_for)}"
                 want = {k: case[k] for k in ("error", "changes", "file") if k in case}
                 check(now == want, f"{what}\n--- wanted\n{want}\n--- got\n{now}")
-                if (other := tall(before)) != before:
+                for other in {tall(before), on_one_line(before) or before} - {before}:
                     restyled += 1
                     two = given(case, other)
                     # the lines an error names are others there
                     errors = [re.sub(r"\(line \d+\)", "", r.get("error", "")) for r in (got, two)]
                     same = errors[0] == errors[1] and all(
-                        yaml.safe_load(got.get(k, "")) == yaml.safe_load(two.get(k, "")) for k in ("text", "subgraph")
+                        meaning(got.get(k, "")) == meaning(two.get(k, "")) for k in ("text", "subgraph")
                     )
-                    check(same, f"{what}: with its texts under >-\n{other}\n--- wanted\n{got}\n--- got\n{two}")
+                    check(same, f"{what}: written as\n{other}\n--- wanted\n{got}\n--- got\n{two}")
                 for o in case.get("ops", []):
                     seen[o["op"]] |= o.keys() - {"op"}
                 if len(case.get("ops", [])) == 1:
@@ -172,7 +195,7 @@ class EditCheck:
             check(not kinds.keys() - seen[name], f"{name}: no case gives {sorted(kinds.keys() - seen[name])}")
         print(
             f"{sum(len(g['cases']) for g in groups)} cases, {typed} of them on the command line too, "
-            f"{restyled} with texts under >- too"
+            f"{restyled} on the same file in another style"
         )
 
     def _typed(self, what, o, before, name, now):
@@ -226,6 +249,34 @@ class EditCheck:
             check(worked > 0, f"comments: {json.dumps(ops)}: it worked on no file: {self.edited(texts[0], ops)}")
         commented = {o["op"] for ops, _ in cases for o in ops}
         check(commented == self.kinds.keys(), f"no comment case for {sorted(self.kinds.keys() - commented)}")
+
+    def keys(self):
+        """fixtures/<graph|tree>_keys.yaml: each key a file may have is written by the operations it names, or it says
+        why by none"""
+
+        def at(data, path):
+            for k in path:
+                if isinstance(data, dict):
+                    data = data.get(k)
+                elif isinstance(data, list) and isinstance(k, int) and k < len(data):
+                    data = data[k]
+                else:
+                    return {}
+            return data if isinstance(data, dict) else {}
+
+        for place, of in yaml.safe_load((self.fixtures / f"{self.what}_keys.yaml").read_text()).items():
+            name = "a.subgraph.yaml" if of.get("subgraph") else None
+            for key, how in of["keys"].items():
+                what = f"{self.what}_keys.yaml: {place}: {key}"
+                if isinstance(how, str):
+                    check(len(how) > 20, f"{what}: why no operation writes it")
+                    continue
+                file, ops = (how["file"], how["ops"]) if isinstance(how, dict) else (of["file"], how)
+                check(key not in at(yaml.safe_load(file), of["at"]), f"{what}: it is there before")
+                got = self.edited(file, ops, name)
+                check("error" not in got, f"{what}: {got}")
+                if "error" not in got:
+                    check(key in at(yaml.safe_load(got["text"]), of["at"]), f"{what}: not there after\n{got['text']}")
 
     def command(self, plain, change, done, rename, other):
         """plain: a file's text; change: an operation on it, written as done; rename, other: one that changes a name,

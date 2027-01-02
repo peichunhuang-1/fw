@@ -29,9 +29,10 @@ int print_set(const std::optional<Json>& answer, const std::string& error, const
 
 int params(int argc, char** argv) {
     const std::string sub = argc > 0 ? argv[0] : "", command = "params " + sub;
+    if (sub == "edit") return params_edit(argc - 1, argv + 1);
     if (sub != "set" && sub != "diff" && sub != "commit" && sub != "discard")
-        return bad_usage("params", argc > 0 ? "there is no '" + sub + "': set, diff, commit or discard"
-                                            : "set, diff, commit or discard?");
+        return bad_usage("params", argc > 0 ? "there is no '" + sub + "': set, diff, commit, discard or edit"
+                                            : "set, diff, commit, discard or edit?");
     std::string root, group, runtime_dir;
     std::vector<std::string> rest;
     for (int i = 1; i < argc; ++i) {

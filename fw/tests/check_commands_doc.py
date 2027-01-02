@@ -39,7 +39,7 @@ UNITS = {
     "scaffold": ["scaffold", "scaffold_struct", "scaffold_adapter", "scaffold_spec"],
     "spec": ["spec"],
     "types": ["types"],
-    "params": ["params"],
+    "params": ["params", "params_edit"],
     "ps": ["ps"],
     "stop": ["stop"],
     "stats": ["stats"],

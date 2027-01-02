@@ -101,6 +101,7 @@ edges:
     to:
       - gate.d   #@cam>gate
   - map -> gate.counts
+  - pid.cmd -> robot://rover/speed   #@pid,rover
 taps:
   - { output: gate.out, record: true }   #@tap,gate
 probes:
@@ -141,7 +142,8 @@ boxes:
 groups: { loop: { period: 2ms, blocks: [gate, cam] } }   #@loop
 edges: [ cam.left -> gate.in,   #@cam>gate
   "gate.out -> [motor.x, pid.x]",   #@gate>motor,pid
-  map -> gate.counts ]
+  map -> gate.counts,
+  { from: pid.cmd, to: robot://rover/speed } ]   #@pid,rover
 taps: [ { output: gate.out, record: true } ]   #@tap,gate
 probes: { chain: [gate.out, cam] }   #@chain
 ports: { inputs: { cmd: { to: motor.cmd } },   #@cmd
@@ -181,6 +183,9 @@ COMMENT_CASES = [
     ([op("rename", **{"from": "map", "to": "grid"})], []),
     ([op("replace_block", block="gate", kind="driver", type="X")], []),
     ([op("connect", **edge("cam.left -> motor.x"))], []),
+    ([op("set_edge_link", **edge("cam.left -> gate.in"), link="ros")], []),
+    ([op("set_edge_link", **edge("gate.out -> pid.x"), link="shm")], []),
+    ([op("set_edge_queue", **edge("cam.left -> gate.in"), depth=8, policy="drop_newest")], []),
     ([op("set_edge_qos", **edge("cam.left -> gate.in"), reliability="reliable", depth=8)], []),
     ([op("set_edge_qos", **edge("gate.out -> pid.x"), reliability="reliable", depth=None)], []),
     ([op("set_edge_qos", **edge("cam.right -> gate.d"), reliability=None, depth=4)], []),
@@ -192,9 +197,20 @@ COMMENT_CASES = [
         [],
     ),
     ([op("set_tap", kind="output", ref="gate.out", switch="publish", on=True)], []),
+    (
+        [
+            op("set_tap", kind="trace", ref="gate", switch="record", on=True),
+            op("set_tap_option", kind="trace", ref="gate", key="checkpoint", value="5s"),
+        ],
+        [],
+    ),
     ([op("set_tap", kind="output", ref="gate.out", switch="record", on=False)], ["tap"]),
     ([op("set_on_error", block="gate", value="restart", backoff="1s")], []),
     ([op("set_on_error", block="cam", value="report")], []),
+    ([op("set_block", block="gate", key="threads", value="2")], []),
+    ([op("set_block", block="cam", key="threads", value="2")], []),
+    ([op("set_input", block="gate", port="in", key="max_wait", value="10ms")], []),
+    ([op("set_input", block="gate", port="when", key="init", value="false")], []),
     ([op("set_targets", block="cam", targets=["real"])], []),
     ([op("set_targets", block="wheels", targets=None)], []),
     ([op("add_resource", box="act", name="r", type="x/Y")], []),
@@ -204,6 +220,17 @@ COMMENT_CASES = [
     ([op("set_group", group="loop", key="period", value="4ms")], []),
     ([op("set_box", box="sense", key="workers", value="3")], []),
     ([op("set_box", box="sense", key="workers", value=None)], ["sense"]),
+    ([op("set_on_crash", box="sense", value="restart", backoff="1s")], []),
+    ([op("set_priority", box="sense", realtime=50, cpus=["2"], lock_memory=True)], []),
+    (
+        [op("set_priority", box="act", nice=5), op("set_priority", box="act", nice=None)],
+        [],
+    ),
+    ([op("rename_group", **{"from": "loop", "to": "fast"})], []),
+    ([op("rename_robot", name="mini")], []),
+    ([op("rename_port", **{"from": "cmd", "to": "order"})], []),
+    ([op("set_description", value="What it does")], []),
+    ([op("set_graph", key="cores", value="4")], []),
     ([op("set_sim", key="step_timeout", value="1s")], []),
     ([op("set_ros", block="goal", map="topics", key="goal", value="/g")], []),
     ([op("set_topic_options", block="scans", port="back", stamp="receive", depth=2)], []),
@@ -253,6 +280,7 @@ COMMENT_CASES = [
 TALL = tall(LINES)
 check(yaml.safe_load(TALL) == yaml.safe_load(LINES) and TALL.count(">-   #@") > 10, TALL)
 graphs.comments((LINES, FLOW, TALL), COMMENT_CASES)
+graphs.keys()
 
 
 # ---- The command ----

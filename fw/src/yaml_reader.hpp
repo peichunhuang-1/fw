@@ -17,6 +17,8 @@
 #include "fw/graph_file.hpp"
 #include "fw/params.hpp"
 
+#include "file_keys.hpp"
+
 namespace fw::internal {
 
 // YAML -> ParamNode, with its lines and columns (param_file.cpp)
@@ -178,7 +180,7 @@ public:
             return o;
         }
         bool has_depth = false;
-        for (const auto& [k, x] : entries(q, qw, {"depth", "policy"})) {
+        for (const auto& [k, x] : entries(q, qw, graph_file_keys().at("queue"))) {
             if (k == "depth") {
                 if (auto d = integer(x, qw + " depth", 1)) {
                     o.depth = static_cast<std::size_t>(*d);
