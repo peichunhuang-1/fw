@@ -109,6 +109,18 @@ const std::vector<Command>& commands() {
         {"help", kDocs, "[<command>]", "Show this list, or a command's options", help,
          "fw help [<command>]   (or --help / -h on any command; fw --version)\n", ""},
 
+        {"graph", kCore, "new|edit|extract|operations", "Change a graph file, as the editor's canvas does", graph,
+         "fw graph new <graph> [--ros-distro <distro>]\n"
+         "fw graph edit <graph> <operation> [<name>=<value>]...\n"
+         "fw graph edit <graph> --ops <file | ->\n"
+         "fw graph edit <graph> --json\n"
+         "fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]\n"
+         "fw graph operations [--json]\n",
+         "edit changes only the lines the operation is about; comments stay. fw graph operations lists the operations\n"
+         "and what each takes. An empty value (policy=) takes the setting out. --ops: a JSON list, all of it or nothing.\n"
+         "extract moves blocks into graphs/subgraphs/<name>.subgraph.yaml. --json, for editors: the text and what to do\n"
+         "come on stdin, the new text goes to stdout, and no file is read or written.\n"},
+
         {"ps", kRuntime, "[--json]", "List the graphs that run on this machine, and their boxes", ps,
          "fw ps [--json]\n", ""},
         {"stop", kRuntime, "[<graph>]", "Stop a running graph, as Ctrl-C at its fw launch does", stop,

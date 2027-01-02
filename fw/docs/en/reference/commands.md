@@ -45,6 +45,14 @@ fw packages [--json]                            shows AMENT_PREFIX_PATH overlay 
 fw pack [--root <project>] [-o <out-dir>] [--prefix <dir>] [--version <ver>] [--no-build] [--allow-todo] [--verify]
                                                 exports a project as an apt-installable .deb (default prefix /opt/ros/$ROS_DISTRO)
 fw build [--root <project>] [--workspace <dir>]  builds the project's package (with colcon build)
+fw graph new <graph> [--ros-distro <distro>]    writes an empty graph
+fw graph edit <graph> <operation> [<name>=<value>]...
+                                                changes a graph file, as the editor's canvas does
+fw graph edit <graph> --ops <file | ->          several operations, a JSON list: all of them or none
+fw graph edit <graph> --json                    for editors: the text and the operations on stdin, the new text on stdout
+fw graph extract <graph> --blocks <a,b,...> --name <name> [--description <text>] [--json]
+                                                moves blocks into a sub-graph file, and places it in their stead
+fw graph operations [--json]                    lists the operations and what each takes
 fw check [--json [--stdin | --stdin-files] | --explain] [--profile dev|prod] [--target real|sim] <graph>
                                                 checks without running
 fw check --json [--stdin-files] --tree <tree.yaml>
@@ -98,6 +106,21 @@ fw_container --graph <file> --box <name> [--autostart] [--graph-sha256 <hex>] [-
 - `fw tap` is for this run only: a switch that is not named stays as it is, and the graph file does not change. For a tap in every run, write it in the graph's `taps:` ([tap](../concepts/recording.md#tap)). `--record on` needs `tap_record: true` on the box; a resource needs `--period`, how often to sample it.
 
 `fw build` runs `colcon build --packages-select <package>` in the workspace, and its exit code is colcon's. The workspace is the nearest folder above the project that has an `install/setup.bash`, or the project itself when none has; `--workspace` names another. Run `source install/setup.bash` yourself after it: a command cannot change the shell that called it.
+
+`fw graph edit` makes the changes that the editor's canvas makes, which calls it for each of them. It changes only the lines an operation is about; comments and the way the rest is written stay.
+
+```bash
+fw graph edit graphs/nav.graph.yaml add_block name=plan kind=algorithm type=planner box=main
+fw graph edit graphs/nav.graph.yaml connect from=slam.pose to=plan.pose
+fw graph edit graphs/nav.graph.yaml set_queue block=plan port=pose depth=4 policy=drop_oldest
+fw graph edit graphs/nav.graph.yaml remove nodes=plan        # its edges and taps too
+```
+
+- `fw graph operations` lists the operations and what each takes. A list is `a,b`, a map `a=x,b=y`, connections `a.out->b.in` (in quotes in a shell). An empty value (`policy=`) takes the setting out of the file. A value with a comma in it, in a list or a map, needs `--ops`.
+- `--ops <file>` (`-`: stdin) takes a JSON list, `[{"op": "connect", "from": "slam.pose", "to": "plan.pose"}, ...]`. Each works on what the one before left; when one is refused, the file stays as it was.
+- It knows how a graph file is written, not whether the graph makes sense: run `fw check` after it. It works on a `*.subgraph.yaml` too, which has no boxes; there `port://<name>` is one of its ports.
+- `fw graph extract` writes `graphs/subgraphs/<name>.subgraph.yaml`. Each connection that crossed goes through a port; which ports are resources or services comes from the built packages. Blocks that a sub-graph's own ports or probes name stay in it.
+- The graph's `.layout.json` is not touched: on the canvas a new block is placed automatically, and a renamed one loses its place.
 
 `fw robots root [--json]` shows the fixed robots root path and mount status (`~/.local/share/fw/assets/robots` on the host, mounted read-only at `/robots` in the dev container, managed by `fw_sim`). `fw robots list [--json]` lists available robots under `/robots` with validation and git status, and the sensors and actuators skipped because their kind is not known. `fw robots migrate` updates an older project's `.devcontainer/devcontainer.json` to mount the fixed root (takes effect after a Rebuild Container; [Simulation](../concepts/sim.md#the-robot-and-the-world)).
 

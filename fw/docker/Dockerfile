@@ -11,6 +11,7 @@ RUN for i in 1 2 3 4 5; do apt-get update && break; [ "$i" = 5 ] && exit 1; slee
         ccache \
         doxygen \
         libtinyxml2-dev \
+        libyaml-dev \
         nlohmann-json3-dev \
         libopencv-core-dev \
         ros-humble-sensor-msgs \

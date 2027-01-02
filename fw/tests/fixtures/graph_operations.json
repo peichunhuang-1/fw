@@ -1,0 +1,884 @@
+[
+ {
+  "op": "add_block",
+  "about": "a block in a box",
+  "parameters": [
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name in the graph"
+   },
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "algorithm, driver, device, ros, transport, tree or subgraph"
+   },
+   {
+    "name": "type",
+    "kind": "text",
+    "required": true,
+    "about": "the block's type, or the tree's or sub-graph's file"
+   },
+   {
+    "name": "box",
+    "kind": "text",
+    "required": false,
+    "about": "the box it goes in (the first)"
+   },
+   {
+    "name": "new_box",
+    "kind": "flag",
+    "required": false,
+    "about": "true: that box is made for it"
+   },
+   {
+    "name": "files",
+    "kind": "list",
+    "required": false,
+    "about": "the recordings a driver plays"
+   },
+   {
+    "name": "topics",
+    "kind": "map",
+    "required": false,
+    "about": "a ROS boundary's topics, by port"
+   },
+   {
+    "name": "service",
+    "kind": "text",
+    "required": false,
+    "about": "a ROS boundary's service"
+   },
+   {
+    "name": "timeout",
+    "kind": "text",
+    "required": false,
+    "about": "the service's"
+   }
+  ]
+ },
+ {
+  "op": "add_resource",
+  "about": "a resource in a box",
+  "parameters": [
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name in the graph"
+   },
+   {
+    "name": "type",
+    "kind": "text",
+    "required": false,
+    "about": "its type"
+   },
+   {
+    "name": "plugin",
+    "kind": "text",
+    "required": false,
+    "about": "or the file it opens, a URI"
+   },
+   {
+    "name": "box",
+    "kind": "text",
+    "required": false,
+    "about": "the box it goes in (the first)"
+   },
+   {
+    "name": "new_box",
+    "kind": "flag",
+    "required": false,
+    "about": "true: that box is made for it"
+   }
+  ]
+ },
+ {
+  "op": "replace_block",
+  "about": "another type in a block's place; its name, edges and other keys stay",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "the new kind"
+   },
+   {
+    "name": "type",
+    "kind": "text",
+    "required": true,
+    "about": "the new type"
+   }
+  ]
+ },
+ {
+  "op": "rename",
+  "about": "a block or a resource, in its edges, taps, groups and ports too",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "a block or a resource"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
+   }
+  ]
+ },
+ {
+  "op": "remove",
+  "about": "takes things out, and with a block its edges, taps and place in a group",
+  "parameters": [
+   {
+    "name": "nodes",
+    "kind": "list",
+    "required": false,
+    "about": "blocks, resources, URIs; a sub-graph's port as port://<name>"
+   },
+   {
+    "name": "edges",
+    "kind": "edges",
+    "required": false,
+    "about": "connections"
+   },
+   {
+    "name": "boxes",
+    "kind": "list",
+    "required": false,
+    "about": "boxes, with all that is in them"
+   },
+   {
+    "name": "groups",
+    "kind": "list",
+    "required": false,
+    "about": "groups; their blocks stay"
+   }
+  ]
+ },
+ {
+  "op": "connect",
+  "about": "an edge",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "block.port, a resource or a URI"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "block.port or a URI"
+   }
+  ]
+ },
+ {
+  "op": "set_edge_qos",
+  "about": "a connection's qos:",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "block.port, a resource or a URI"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "block.port or a URI"
+   },
+   {
+    "name": "reliability",
+    "kind": "text",
+    "required": false,
+    "about": "reliable or best_effort; empty: taken out"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_queue",
+  "about": "an input's queue",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "port",
+    "kind": "text",
+    "required": true,
+    "about": "its port"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "empty or left out: the block's own queue again"
+   },
+   {
+    "name": "policy",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_on_error",
+  "about": "what a block in error does",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": true,
+    "about": "report, restart or stop_box"
+   },
+   {
+    "name": "backoff",
+    "kind": "text",
+    "required": false,
+    "about": "how long restart waits first"
+   }
+  ]
+ },
+ {
+  "op": "set_targets",
+  "about": "the targets a block is in",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "targets",
+    "kind": "list",
+    "required": false,
+    "about": "real, sim; empty: both"
+   }
+  ]
+ },
+ {
+  "op": "set_files",
+  "about": "the recordings a driver plays",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "files",
+    "kind": "list",
+    "required": true,
+    "about": "URIs"
+   }
+  ]
+ },
+ {
+  "op": "set_ros",
+  "about": "what a ROS boundary is bound to",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "map",
+    "kind": "text",
+    "required": true,
+    "about": "topics or service"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "the port, or name"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": true,
+    "about": "the topic, or the service"
+   }
+  ]
+ },
+ {
+  "op": "set_topic_options",
+  "about": "the options of a ROS boundary's topic",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "port",
+    "kind": "text",
+    "required": true,
+    "about": "its port"
+   },
+   {
+    "name": "stamp",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out, as the others"
+   },
+   {
+    "name": "static",
+    "kind": "flag",
+    "required": false,
+    "about": "a TF output's"
+   },
+   {
+    "name": "reliability",
+    "kind": "text",
+    "required": false,
+    "about": "reliable or best_effort"
+   },
+   {
+    "name": "depth",
+    "kind": "number",
+    "required": false,
+    "about": "the queue of the QoS"
+   },
+   {
+    "name": "durability",
+    "kind": "text",
+    "required": false,
+    "about": "volatile or transient_local"
+   }
+  ]
+ },
+ {
+  "op": "set_service_option",
+  "about": "an option of a ROS boundary's service",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "timeout or max_inflight"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_resource",
+  "about": "an option of a resource",
+  "parameters": [
+   {
+    "name": "resource",
+    "kind": "text",
+    "required": true,
+    "about": "the resource"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "policy, store, keep, ..."
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_tap",
+  "about": "a tap that every run has",
+  "parameters": [
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "output, resource, trace, key or probe"
+   },
+   {
+    "name": "ref",
+    "kind": "text",
+    "required": true,
+    "about": "block.port, the resource, the tree, tree/key or instance/probe"
+   },
+   {
+    "name": "switch",
+    "kind": "text",
+    "required": true,
+    "about": "record or publish"
+   },
+   {
+    "name": "on",
+    "kind": "flag",
+    "required": false,
+    "about": "true unless given"
+   },
+   {
+    "name": "period",
+    "kind": "text",
+    "required": false,
+    "about": "a resource's: how often (1s)"
+   }
+  ]
+ },
+ {
+  "op": "add_box",
+  "about": "an empty box",
+  "parameters": [
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name"
+   }
+  ]
+ },
+ {
+  "op": "rename_box",
+  "about": "a box",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "the box"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
+   }
+  ]
+ },
+ {
+  "op": "set_box",
+  "about": "a setting of a box that is a single value",
+  "parameters": [
+   {
+    "name": "box",
+    "kind": "text",
+    "required": true,
+    "about": "the box"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "workers, ..."
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "move_to_box",
+  "about": "blocks and resources to another box, and out of their group",
+  "parameters": [
+   {
+    "name": "nodes",
+    "kind": "list",
+    "required": true,
+    "about": "blocks and resources"
+   },
+   {
+    "name": "box",
+    "kind": "text",
+    "required": true,
+    "about": "where they go"
+   }
+  ]
+ },
+ {
+  "op": "add_group",
+  "about": "a control-loop group",
+  "parameters": [
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name"
+   },
+   {
+    "name": "blocks",
+    "kind": "list",
+    "required": true,
+    "about": "its blocks, in the order they run"
+   },
+   {
+    "name": "period",
+    "kind": "text",
+    "required": true,
+    "about": "2ms"
+   },
+   {
+    "name": "jitter_warn",
+    "kind": "text",
+    "required": false,
+    "about": "10%"
+   },
+   {
+    "name": "rt_priority",
+    "kind": "number",
+    "required": false,
+    "about": "1 to 99"
+   },
+   {
+    "name": "cpu",
+    "kind": "number",
+    "required": false,
+    "about": "the CPU it is pinned to"
+   }
+  ]
+ },
+ {
+  "op": "set_group_blocks",
+  "about": "the blocks of a group",
+  "parameters": [
+   {
+    "name": "group",
+    "kind": "text",
+    "required": true,
+    "about": "the group"
+   },
+   {
+    "name": "blocks",
+    "kind": "list",
+    "required": true,
+    "about": "empty: the group goes"
+   }
+  ]
+ },
+ {
+  "op": "set_group",
+  "about": "a setting of a group",
+  "parameters": [
+   {
+    "name": "group",
+    "kind": "text",
+    "required": true,
+    "about": "the group"
+   },
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "period, jitter_warn, rt_priority or cpu"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "set_sim_time",
+  "about": "use_sim_time:",
+  "parameters": [
+   {
+    "name": "on",
+    "kind": "flag",
+    "required": false,
+    "about": "true unless given"
+   }
+  ]
+ },
+ {
+  "op": "set_sim",
+  "about": "a setting of the simulated world",
+  "parameters": [
+   {
+    "name": "key",
+    "kind": "text",
+    "required": true,
+    "about": "mode or step_timeout"
+   },
+   {
+    "name": "value",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "add_robot",
+  "about": "the graph's robot",
+  "parameters": [
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "the robot's kind"
+   },
+   {
+    "name": "name",
+    "kind": "text",
+    "required": false,
+    "about": "its name in the graph (its instance, or its kind)"
+   },
+   {
+    "name": "path",
+    "kind": "text",
+    "required": false,
+    "about": "its folder, when it is not in /robots"
+   },
+   {
+    "name": "instance",
+    "kind": "text",
+    "required": false,
+    "about": "the world's"
+   },
+   {
+    "name": "sim_mode",
+    "kind": "text",
+    "required": false,
+    "about": "sim: with this mode, when the graph has none"
+   }
+  ]
+ },
+ {
+  "op": "replace_robot",
+  "about": "another robot under the name of the one there",
+  "parameters": [
+   {
+    "name": "kind",
+    "kind": "text",
+    "required": true,
+    "about": "the robot's kind"
+   },
+   {
+    "name": "path",
+    "kind": "text",
+    "required": false,
+    "about": "its folder"
+   },
+   {
+    "name": "instance",
+    "kind": "text",
+    "required": false,
+    "about": "the world's"
+   }
+  ]
+ },
+ {
+  "op": "set_instance",
+  "about": "which of the world's robots the graph drives",
+  "parameters": [
+   {
+    "name": "instance",
+    "kind": "text",
+    "required": false,
+    "about": "empty: taken out"
+   }
+  ]
+ },
+ {
+  "op": "bind_sim",
+  "about": "a port to a resource of the robot in the world",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "port",
+    "kind": "text",
+    "required": true,
+    "about": "its port"
+   },
+   {
+    "name": "resource",
+    "kind": "text",
+    "required": false,
+    "about": "robot://<robot>/<resource>; empty: unbound"
+   }
+  ]
+ },
+ {
+  "op": "add_sim_block",
+  "about": "a block only in the world, with one output",
+  "parameters": [
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name in the graph"
+   },
+   {
+    "name": "port",
+    "kind": "text",
+    "required": true,
+    "about": "its port"
+   },
+   {
+    "name": "resource",
+    "kind": "text",
+    "required": true,
+    "about": "what it is"
+   },
+   {
+    "name": "box",
+    "kind": "text",
+    "required": false,
+    "about": "the box it goes in (the first)"
+   }
+  ]
+ },
+ {
+  "op": "map_hardware",
+  "about": "where a hardware field comes from",
+  "parameters": [
+   {
+    "name": "block",
+    "kind": "text",
+    "required": true,
+    "about": "the block"
+   },
+   {
+    "name": "field",
+    "kind": "text",
+    "required": true,
+    "about": "of its FW_HARDWARE"
+   },
+   {
+    "name": "entry",
+    "kind": "text",
+    "required": false,
+    "about": "the robot's; empty: the one of the field's name"
+   }
+  ]
+ },
+ {
+  "op": "add_port",
+  "about": "a port of a sub-graph file",
+  "parameters": [
+   {
+    "name": "side",
+    "kind": "text",
+    "required": true,
+    "about": "inputs, outputs, resources, calls or serves"
+   },
+   {
+    "name": "name",
+    "kind": "text",
+    "required": true,
+    "about": "its name"
+   },
+   {
+    "name": "end",
+    "kind": "text",
+    "required": true,
+    "about": "the inner block.port"
+   }
+  ]
+ },
+ {
+  "op": "add_probe",
+  "about": "entries to a probe of a sub-graph file, which is made when it is not there",
+  "parameters": [
+   {
+    "name": "probe",
+    "kind": "text",
+    "required": true,
+    "about": "its name"
+   },
+   {
+    "name": "entries",
+    "kind": "list",
+    "required": true,
+    "about": "block.port, or a tree's block"
+   }
+  ]
+ },
+ {
+  "op": "drop_probe",
+  "about": "a probe, or one entry of it",
+  "parameters": [
+   {
+    "name": "probe",
+    "kind": "text",
+    "required": true,
+    "about": "the probe"
+   },
+   {
+    "name": "entry",
+    "kind": "text",
+    "required": false,
+    "about": "only this entry of it"
+   }
+  ]
+ },
+ {
+  "op": "rename_probe",
+  "about": "a probe",
+  "parameters": [
+   {
+    "name": "from",
+    "kind": "text",
+    "required": true,
+    "about": "the probe"
+   },
+   {
+    "name": "to",
+    "kind": "text",
+    "required": true,
+    "about": "its new name"
+   }
+  ]
+ }
+]
