@@ -1308,6 +1308,7 @@ function App() {
           {!isBlock ? (
             <TypeEditorStage
               ctx={ctx}
+              isNew={!inEdit && (inSubView || !created)}
               derived={derived}
               problems={problems}
               packageName={packageName}

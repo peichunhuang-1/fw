@@ -45,6 +45,7 @@ import {
 import { forgetKinds, leftByKind, switchSpecKind } from "../shared/spec_kind_change";
 import {
   cleanupSpecForSend,
+  defaultSpecForKind,
   leavesAs,
   nearestPath,
   newPort,
@@ -53,6 +54,7 @@ import {
   withErrorFunction,
   withLeaves,
   withName,
+  withoutExample,
 } from "../shared/spec_model";
 import type {
   SchemaProperty,
@@ -1277,4 +1279,19 @@ test("robot.yaml's values as fields of a FW_HARDWARE, which has no list of bools
   assert.deepEqual(field("base_link"), { name: "k", type: "string" });
   assert.equal(field("[true, false]"), null);
   assert.equal(field("[front, rear]"), null);
+});
+
+test("the example a new FW_HARDWARE starts with gives way to robot.yaml's fields, and nothing else does", () => {
+  const example = defaultSpecForKind("hardware").fields as Spec[];
+  const [radius] = example;
+  const track = { name: "track", type: "float64", unit: "m" };
+  assert.deepEqual(withoutExample(example, [track]), []);
+  // robot.yaml's own of that name, in another unit
+  assert.deepEqual(withoutExample(example, [{ ...radius, unit: "mm" }, track]), []);
+  // The same as robot.yaml's: taken from it a moment ago, or as good as
+  assert.deepEqual(withoutExample(example, [track, { ...radius }]), example);
+  // Changed, or with one of the user's: all of it is theirs
+  assert.deepEqual(withoutExample([{ ...radius, unit: "mm" }], [track]), [{ ...radius, unit: "mm" }]);
+  assert.deepEqual(withoutExample([...example, track], [track]), [...example, track]);
+  assert.deepEqual(withoutExample([], [track]), []);
 });

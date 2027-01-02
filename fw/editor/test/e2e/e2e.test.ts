@@ -1536,12 +1536,18 @@ boxes:
           (n) => n === 1,
         );
         await sp1.probe({ action: "input", selector: '[data-testid="name-input"]', value: "Chassis" });
-        // Remove starter wheel_radius field so we import robot.yaml's mm-unit wheel_radius, has_brake, and gears list cleanly!
-        await sp1.probe({
-          action: "click",
-          selector: '[data-testid="row-fields-0"] td.se-table-act button:last-child',
-        });
+        // The example field gives way to robot.yaml's, whose wheel_radius is in mm
         await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-wheel_radius"]' });
+        await until(
+          "robot.yaml's wheel_radius alone",
+          async () => ({
+            rows: await sp1.probe({ action: "count", selector: '[data-testid^="row-fields-"]' }),
+            unit: String(
+              await sp1.probe({ action: "text", selector: '[data-testid="cell-fields-0-unit"] .se-combo-trigger' }),
+            ),
+          }),
+          (s) => s.rows === 1 && s.unit.startsWith("mm"),
+        );
         await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-has_brake"]' });
         await sp1.probe({ action: "click", selector: '[data-testid="robot-hw-gears"]' });
         await waitCreateReady(sp1, "std::vector<double> gears");

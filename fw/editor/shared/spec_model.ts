@@ -237,6 +237,14 @@ export function defaultSpecForKind(kind: SpecKind): Record<string, unknown> {
   }
 }
 
+// The fields of a new FW_HARDWARE that stay when robot.yaml's come in: not the example it starts with, once those are
+// there to take its place. An example that is one of them already is theirs.
+export function withoutExample(fields: Record<string, unknown>[], offered: readonly object[]) {
+  const example = defaultSpecForKind("hardware").fields;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  return same(fields, example) && !offered.some((f) => same([f], example)) ? [] : fields;
+}
+
 // The object of the schema each list of ports holds
 export const PORT_LISTS = {
   inputs: "input",
