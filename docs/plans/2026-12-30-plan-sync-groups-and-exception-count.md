@@ -52,7 +52,7 @@
 
 - 框：`priority`、`on_crash`、`stop_timeout` 等 `workers` 以外的設定；
 - block：`threads`、`max_wait`、`input_timeout`、`watchdog`、`actuate`、`period`、`max_restarts`、`restart_window`，內建 block 的 `op`、`init`；
-- 連線的 `link`，寫入資源的 `queue`，圖的 `mode`、`cores`，tap 的 `checkpoint`。
+- 連線的 `link`，寫入資源的 `queue`，圖的 `cores`（`mode` 已在 PR #66 做了，`cores` 可以用同一個操作 `set_graph`），tap 的 `checkpoint`。
 
 **做法**：放進 Details，照 UI 原則：值固定的用選單，不能改的變灰並說明原因，寫入時保留註解，和預設值相同的不寫。做完一項就從 `fw/docs/reference/limits.md`（中英）的清單拿掉。編輯邏輯已在 `fw`（§5），所以每一項是一種 `fw graph edit` 操作加上 Details 的欄位。
 
