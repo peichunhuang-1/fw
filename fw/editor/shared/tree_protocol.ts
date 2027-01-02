@@ -172,7 +172,13 @@ export type ToTreeWebview =
       routes: Record<string, [number, number][]>;
     }
   | { type: "problems"; problems: Problem[] }
-  | { type: "palette"; items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }
+  | {
+      type: "palette";
+      items: TreePaletteItem[];
+      builtins: BuiltinView[];
+      enums: Record<string, string[]>; // each FW_ENUM type's names
+      failure: string | null;
+    }
   // What runs: the instances to bind to and the one bound (index into options), its numbers
   | { type: "binding"; options: BindingOption[]; current: number | null }
   | { type: "live"; live: TreeLive | null }

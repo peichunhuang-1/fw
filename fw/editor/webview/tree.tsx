@@ -17,6 +17,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createRoot } from "react-dom/client";
 import { Icon } from "../../shared/icons";
 import { PageGuard, tellPageErrors } from "../../shared/page_guard";
+import { literalValues } from "../shared/literal_values";
 import type { TapState, TapSwitch } from "../shared/live_stats";
 import { formatNs, formatRate } from "../shared/live_stats";
 import type { Problem } from "../shared/protocol";
@@ -173,6 +174,7 @@ function ProblemList({ problems, go }: { problems: Problem[]; go: (p: Problem) =
 const LiveContext = createContext<TreeLive | null>(null);
 // A replay is shown: nothing is edited
 const ReadOnlyContext = createContext(false);
+const EnumsContext = createContext<Record<string, string[]>>({}); // each FW_ENUM type's names
 
 function nodeLive(live: TreeLive | null, node: TreeNodeView | undefined): NodeLive | null {
   return live && node?.name ? (live.nodes[node.name] ?? null) : null;
@@ -1235,11 +1237,13 @@ function KeyDetails({ dataKey: key, tree }: { dataKey: DataKey; tree: TreeView }
         </>
       )}
       {hasInit && (
-        <Field
+        <Literal
           id="field-key-init"
           label="init"
+          type={key.type}
           value={key.init ?? ""}
           placeholder="none"
+          menu="none"
           onSet={(v) => host.postMessage({ type: "setInit", name: key.name, value: v })}
         />
       )}
@@ -1541,6 +1545,36 @@ function Choose({
   );
 }
 
+// A literal of a type: chosen where it can only be one of a few, else typed. Empty: none is written (menu: what its row
+// for that says); what the file says and the type does not have stays shown
+function Literal({
+  id,
+  label,
+  type,
+  value,
+  placeholder,
+  menu,
+  focus,
+  onSet,
+}: {
+  id: string;
+  label: string;
+  type: string | null;
+  value: string;
+  placeholder: string;
+  menu: string;
+  focus?: boolean;
+  onSet: (v: string | null) => void;
+}) {
+  const values = literalValues(type, useContext(EnumsContext));
+  if (values === null)
+    return <Field id={id} label={label} value={value} placeholder={placeholder} focus={focus} onSet={onSet} />;
+  const now = unquote(value);
+  const options: [string, string][] = [["", menu], ...values.map((v): [string, string] => [v, v])];
+  if (now !== "" && !values.includes(now)) options.push([now, `${now}: not a value of ${type}`]);
+  return <Choose id={id} label={label} value={now} options={options} onSet={(v) => onSet(v || null)} />;
+}
+
 // What a port is connected to: one of the tree's keys (a resource port: of its resources), a new one or, for an input, a
 // constant, typed under the menu. What does not fit stays in the menu, greyed, with why. What the file says and the tree
 // does not have is shown too, as an entry of its own.
@@ -1609,11 +1643,13 @@ function PortChoice({ node, port: p, data }: { node: TreeNodeView; port: DataPor
         </select>
       </label>
       {value === CONSTANT && (
-        <Field
+        <Literal
           id={`field-const-${p.name}`}
           label={`${p.name}'s constant`}
+          type={p.type}
           value={unquote(p.literal ?? "")}
           placeholder={p.type ?? "a value"}
+          menu="(choose one)"
           focus={typing}
           onSet={(v) => host.postMessage({ type: "set", path: node.path, key: p.name, value: v })}
         />
@@ -1833,9 +1869,12 @@ function App() {
   const [parseError, setParseError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [problems, setProblems] = useState<Problem[]>([]);
-  const [palette, setPalette] = useState<{ items: TreePaletteItem[]; builtins: BuiltinView[]; failure: string | null }>(
-    { items: [], builtins: [], failure: null },
-  );
+  const [palette, setPalette] = useState<{
+    items: TreePaletteItem[];
+    builtins: BuiltinView[];
+    enums: Record<string, string[]>;
+    failure: string | null;
+  }>({ items: [], builtins: [], enums: {}, failure: null });
   const [editError, setEditError] = useState<string | null>(null);
   const [view, setView] = useState<"control" | "data">("control");
   const [focus, setFocus] = useState<Focus | null>(null);
@@ -1892,7 +1931,7 @@ function App() {
       } else if (data.type === "status") setStatus(data.message);
       else if (data.type === "problems") setProblems(data.problems);
       else if (data.type === "palette")
-        setPalette({ items: data.items, builtins: data.builtins, failure: data.failure });
+        setPalette({ items: data.items, builtins: data.builtins, enums: data.enums, failure: data.failure });
       else if (data.type === "editResult") setEditError(data.error);
       else if (data.type === "binding") setBinding({ options: data.options, current: data.current });
       else if (data.type === "live") setLive(data.live);
@@ -2066,65 +2105,67 @@ function App() {
         />
       )}
       <ReadOnlyContext.Provider value={replay.readOnly}>
-        <LiveContext.Provider value={live}>
-          <TapContext.Provider value={tapControl}>
-            <FileKeyTapContext.Provider value={fileKeyTaps}>
-              <div className="workspace">
-                {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
-                <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
-                  {view === "control" && tree && (
-                    <ReactFlowProvider>
-                      <ControlView
-                        tree={tree}
-                        problems={problems}
-                        selected={selected}
-                        setSelected={setSelected}
-                        focus={focus}
-                      />
-                    </ReactFlowProvider>
-                  )}
-                  {view === "data" && tree && (
-                    <div className="data-view" id="data-view">
+        <EnumsContext.Provider value={palette.enums}>
+          <LiveContext.Provider value={live}>
+            <TapContext.Provider value={tapControl}>
+              <FileKeyTapContext.Provider value={fileKeyTaps}>
+                <div className="workspace">
+                  {view === "control" && !replay.readOnly && <Palette items={palette.items} />}
+                  <div className={`canvas${live?.replay && !live.replay.known ? " replay-unknown" : ""}`}>
+                    {view === "control" && tree && (
                       <ReactFlowProvider>
-                        <DataView
+                        <ControlView
                           tree={tree}
-                          routes={routes}
-                          layoutNonce={layoutNonce}
-                          failed={setLayoutError}
                           problems={problems}
                           selected={selected}
                           setSelected={setSelected}
                           focus={focus}
                         />
                       </ReactFlowProvider>
-                    </div>
-                  )}
-                  {/* Over the canvas, as tall as what they hold: the canvas keeps its width, and no column is left empty under them */}
-                  <div className="tree-side" id="tree-side">
-                    {tree && (one || oneKey || oneResource || settingsShown) && (
-                      <DetailsFold
-                        name={one ? (one.name ?? one.kind) : (oneKey?.name ?? oneResource?.name ?? "tick and sync")}
-                        folded={detailsFolded}
-                        fold={(folded) => {
-                          setDetailsFolded(folded);
-                          setSettingLit(null);
-                        }}
-                      >
-                        {one && <Details key={one.id} node={one} tree={tree} builtins={builtins} />}
-                        {oneKey && <KeyDetails dataKey={oneKey} tree={tree} />}
-                        {oneResource && <ResourceDetails resource={oneResource} />}
-                        {settingsShown && (
-                          <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />
-                        )}
-                      </DetailsFold>
                     )}
-                    {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
+                    {view === "data" && tree && (
+                      <div className="data-view" id="data-view">
+                        <ReactFlowProvider>
+                          <DataView
+                            tree={tree}
+                            routes={routes}
+                            layoutNonce={layoutNonce}
+                            failed={setLayoutError}
+                            problems={problems}
+                            selected={selected}
+                            setSelected={setSelected}
+                            focus={focus}
+                          />
+                        </ReactFlowProvider>
+                      </div>
+                    )}
+                    {/* Over the canvas, as tall as what they hold: the canvas keeps its width, and no column is left empty under them */}
+                    <div className="tree-side" id="tree-side">
+                      {tree && (one || oneKey || oneResource || settingsShown) && (
+                        <DetailsFold
+                          name={one ? (one.name ?? one.kind) : (oneKey?.name ?? oneResource?.name ?? "tick and sync")}
+                          folded={detailsFolded}
+                          fold={(folded) => {
+                            setDetailsFolded(folded);
+                            setSettingLit(null);
+                          }}
+                        >
+                          {one && <Details key={one.id} node={one} tree={tree} builtins={builtins} />}
+                          {oneKey && <KeyDetails dataKey={oneKey} tree={tree} />}
+                          {oneResource && <ResourceDetails resource={oneResource} />}
+                          {settingsShown && (
+                            <TreeSettingsPanel settings={tree.settings} keys={tree.data.keys} lit={settingLit} />
+                          )}
+                        </DetailsFold>
+                      )}
+                      {view === "control" && tree && <KeyTable keys={tree.data.keys} />}
+                    </div>
                   </div>
                 </div>
-              </div>
-            </FileKeyTapContext.Provider>
-          </TapContext.Provider>
-        </LiveContext.Provider>
+              </FileKeyTapContext.Provider>
+            </TapContext.Provider>
+          </LiveContext.Provider>
+        </EnumsContext.Provider>
       </ReadOnlyContext.Provider>
     </div>
   );

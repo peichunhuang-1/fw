@@ -336,6 +336,7 @@ export class TreeSession extends CanvasSession<ToTreeWebview, TreeOperation> {
       type: "palette",
       items: treePalette(this.manifest),
       builtins: builtinViews(this.manifest),
+      enums: Object.fromEntries(this.manifest?.enums ?? []),
       failure: this.manifestFailure,
     };
   }

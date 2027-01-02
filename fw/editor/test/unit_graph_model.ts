@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import test from "node:test";
+import { literalValues } from "../shared/literal_values";
 import type { SubgraphInfo } from "../shared/subgraph_info";
 import { parseGraph } from "../src/graph_model";
 import { readManifest } from "../src/manifest";
@@ -246,6 +247,23 @@ test("a new node stays in its box's band when the others are placed", () => {
   const r = parseGraph(text, null, { a: { x: 0, y: 0 }, b: { x: 0, y: 500 } });
   const n = r.graph!.blocks.find((x) => x.id === "n")!;
   assert.ok(n.y > 0 && n.y < 500, `below a, above b: ${n.y}`);
+});
+
+test("a literal that can only be one of a few: an enum's names from the manifest, true and false", () => {
+  const types = [
+    { name: "p/Side", wire: null, enum: ["ABOVE", "BELOW"] },
+    { name: "p/Pose", wire: null, enum: null },
+    { name: "p/Old", wire: null },
+  ];
+  const m = readManifest(
+    JSON.stringify({ fw_manifest: 1, builtin: [], packages: [{ package: "p", blocks: [], types }] }),
+  );
+  assert.ok(typeof m !== "string");
+  const enums = Object.fromEntries(m.enums!);
+  assert.deepEqual(enums, { "p/Side": ["ABOVE", "BELOW"] });
+  assert.deepEqual(literalValues("p/Side", enums), ["ABOVE", "BELOW"]);
+  assert.deepEqual(literalValues("fw/bool", {}), ["true", "false"]);
+  for (const t of ["fw/float64", "p/Pose", "constructor", null]) assert.equal(literalValues(t, enums), null);
 });
 
 test("only blocks in two boxes count as crossing; a block's handlers come from the manifest", () => {
